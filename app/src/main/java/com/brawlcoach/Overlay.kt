@@ -15,18 +15,23 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 
-class Unknown(val id: Long, val kind: String, val feat: FloatArray, val crop: Bitmap)
+/** Un brawler detectado en pantalla (o corregido por ti). */
+class Det(val key: String, val kind: String, val name: String, val score: Float,
+          val alternatives: List<String>, val feat: FloatArray, val crop: Bitmap, val corrected: Boolean) {
+    val unsure get() = !corrected && score < 0.55f
+}
 
 data class UiState(
     val inDraft: Boolean, val title: String, val status: String,
-    val bans: List<String>, val enemies: List<String>, val allies: List<String>,
-    val recs: List<Rec>, val unknowns: List<Unknown>, val yourTurn: Boolean
+    val bans: List<Det>, val enemies: List<Det>, val allies: List<Det>,
+    val recs: List<Rec>, val yourTurn: Boolean
 )
 
 /**
@@ -35,8 +40,7 @@ data class UiState(
  */
 class Overlay(private val ctx: Context, private val cb: Callbacks, private val metaRepo: MetaRepo) {
     interface Callbacks {
-        fun onLabel(u: Unknown, label: String)
-        fun onDismiss(u: Unknown)
+        fun onCorrect(d: Det, name: String?)   // name null = "no hay brawler aquí"
         fun onDiag()
         fun onStop()
         fun onResetDraft()
@@ -48,7 +52,8 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
 
     private val cBg = 0xF0181C38.toInt(); private val cFg = 0xFFEEF0FF.toInt(); private val cMuted = 0xFFA2A8CF.toInt()
     private val cAccent = 0xFFFFC72C.toInt(); private val cInk = 0xFF1B1600.toInt()
-    private val cGood = 0xFF3FD18C.toInt(); private val cBad = 0xFFFF6B7F.toInt()
+    private val cGood = 0xFF3FD18C.toInt(); private val cBad = 0xFFFF6B7F.toInt(); private val cBlue = 0xFF5B8CFF.toInt()
+    private val cChip = 0xFF2F355C.toInt()
 
     private val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_SECURE
@@ -68,12 +73,9 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
             val maxH = (ctx.resources.displayMetrics.heightPixels * 0.85).toInt()
             super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
         }
-    }.apply {
-        addView(content)
-        background = round(cBg, 16)
-    }
+    }.apply { addView(content); background = round(cBg, 16) }
     private val panelLp = WindowManager.LayoutParams(
-        dp(320), WindowManager.LayoutParams.WRAP_CONTENT,
+        dp(330), WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, baseFlags, PixelFormat.TRANSLUCENT
     ).apply { gravity = Gravity.TOP or Gravity.END; x = dp(12); y = dp(64) }
 
@@ -128,11 +130,10 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
 
     fun render(ui: UiState) {
         last = ui
-        val unk = if (ui.unknowns.isNotEmpty()) "  ?${ui.unknowns.size}" else ""
         bubble.text = when {
-            ui.inDraft && ui.recs.isNotEmpty() -> "★ ${ui.recs[0].name}$unk"
-            ui.inDraft -> "Draft…$unk"
-            else -> "Coach$unk"
+            ui.inDraft && ui.recs.isNotEmpty() -> "★ ${ui.recs[0].name}"
+            ui.inDraft -> "Draft…"
+            else -> "Coach"
         }
         if (ui.yourTurn) { bubble.background = round(cAccent, 22); bubble.setTextColor(cInk) }
         else { bubble.background = round(cBg, 22); bubble.setTextColor(cAccent) }
@@ -144,9 +145,9 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
         text = s; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun smallBtn(label: String, onClick: () -> Unit) = Button(ctx).apply {
+    private fun smallBtn(label: String, color: Int = cFg, onClick: () -> Unit) = Button(ctx).apply {
         text = label; textSize = 11f; isAllCaps = false; minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-        setPadding(dp(10), dp(4), dp(10), dp(4)); setTextColor(cFg); background = round(0xFF2F355C.toInt(), 8)
+        setPadding(dp(10), dp(4), dp(10), dp(4)); setTextColor(color); background = round(cChip, 8)
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(6) }
     }
@@ -157,6 +158,16 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
 
     private fun gap(h: Int) = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
 
+    /** Fila "Rivales: [Surge] [Mr. P]" con cada brawler pulsable para corregirlo. */
+    private fun detRow(label: String, color: Int, list: List<Det>): View {
+        val inner = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        inner.addView(text(label, 12f, color, true).apply { setPadding(0, 0, dp(6), 0) })
+        if (list.isEmpty()) inner.addView(text("—", 12f, cMuted))
+        list.forEach { d -> inner.addView(smallBtn(d.name + if (d.unsure) " ?" else "", if (d.unsure) cAccent else cFg) { showPicker(d) }) }
+        return HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(inner)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) } }
+    }
+
     private fun rebuild() {
         val ui = last
         content.removeAllViews()
@@ -166,11 +177,12 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
         content.addView(gap(6))
         content.addView(row(smallBtn("Diagnóstico") { cb.onDiag() }, smallBtn("Nuevo draft") { cb.onResetDraft() },
             smallBtn("Cerrar") { closePanel() }, smallBtn("Detener") { cb.onStop() }))
-        content.addView(gap(8))
-        fun list(l: List<String>) = if (l.isEmpty()) "—" else l.joinToString(", ")
-        content.addView(text("Baneos: ${list(ui.bans)}", 12f, cMuted))
-        content.addView(text("Rivales: ${list(ui.enemies)}", 12f, cBad))
-        content.addView(text("Tu equipo: ${list(ui.allies)}", 12f, 0xFF5B8CFF.toInt()))
+        content.addView(gap(6))
+        content.addView(detRow("Baneos", cMuted, ui.bans))
+        content.addView(detRow("Rivales", cBad, ui.enemies))
+        content.addView(detRow("Tu equipo", cBlue, ui.allies))
+        if ((ui.bans + ui.enemies + ui.allies).isNotEmpty())
+            content.addView(text("Toca un brawler si lo ha leído mal.", 11f, cMuted))
         content.addView(gap(10))
 
         if (ui.recs.isEmpty()) content.addView(text("Abre un draft de competitivo y aquí verás los mejores picks.", color = cMuted))
@@ -180,25 +192,6 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
             r.reasons.take(3).forEach { rs -> content.addView(text((if (rs.v > 0) "▲ " else "▼ ") + rs.text, 12f, if (rs.v > 0) cGood else cBad)) }
             content.addView(gap(8))
         }
-
-        if (ui.unknowns.isNotEmpty()) {
-            content.addView(text("Enséñame quién es (${ui.unknowns.size})", 14f, cAccent, true))
-            content.addView(text("Solo hace falta una vez por brawler y por sitio de la pantalla.", 11f, cMuted))
-            ui.unknowns.forEach { u ->
-                val img = ImageView(ctx).apply { setImageBitmap(u.crop); layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(8) } }
-                val col = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(text(u.kind, 12f, cMuted))
-                    addView(row(smallBtn("¿Quién es?") { showPicker(u) }, smallBtn("Descartar") { cb.onDismiss(u); dropUnknown(u) }))
-                }
-                content.addView(gap(6)); content.addView(row(img, col))
-            }
-        }
-    }
-
-    private fun dropUnknown(u: Unknown) {
-        last = last?.let { it.copy(unknowns = it.unknowns.filter { x -> x.id != u.id }) }
-        rebuild()
     }
 
     private fun setFocusable(f: Boolean) {
@@ -206,36 +199,46 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
         if (panelShown) wm.updateViewLayout(panel, panelLp)
     }
 
-    private fun showPicker(u: Unknown) {
+    private fun showPicker(d: Det) {
         picking = true; setFocusable(true)
         content.removeAllViews()
-        content.addView(text("¿Quién es? (${u.kind})", 15f, cAccent, true))
-        content.addView(ImageView(ctx).apply { setImageBitmap(u.crop); layoutParams = LinearLayout.LayoutParams(dp(88), dp(88)) })
-        val search = EditText(ctx).apply { hint = "Buscar brawler…"; setTextColor(cFg); setHintTextColor(cMuted); isSingleLine = true }
+        content.addView(text("¿Quién es? (${d.kind})", 15f, cAccent, true))
+        content.addView(row(
+            ImageView(ctx).apply { setImageBitmap(d.crop); layoutParams = LinearLayout.LayoutParams(dp(80), dp(80)).apply { marginEnd = dp(10) } },
+            text("He leído: ${d.name}\n(${(d.score * 100).toInt()}% de parecido)", 12f, cMuted)))
+        content.addView(gap(6))
+
+        fun choose(name: String?) {
+            (ctx.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(content.windowToken, 0)
+            cb.onCorrect(d, name)
+            picking = false; setFocusable(false); rebuild()
+        }
+
+        content.addView(text("¿Quizá alguno de estos?", 12f, cMuted))
+        val sug = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        (listOf(d.name) + d.alternatives).distinct().take(5).forEach { n -> sug.addView(smallBtn(n) { choose(n) }) }
+        content.addView(HorizontalScrollView(ctx).apply { addView(sug) })
+        content.addView(gap(6))
+        content.addView(row(smallBtn("No hay brawler aquí", cMuted) { choose(null) }, smallBtn("Cancelar") { picking = false; setFocusable(false); rebuild() }))
+
         val listView = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val names = metaRepo.meta.brawlers.map { it.name }.sorted()
-
-        fun choose(label: String) {
-            (ctx.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(search.windowToken, 0)
-            cb.onLabel(u, label)
-            picking = false; setFocusable(false); dropUnknown(u)
-        }
         fun fill(q: String) {
             listView.removeAllViews()
-            val opt = text("· Vacío / no es un brawler", 14f, cMuted).apply { setPadding(0, dp(8), 0, dp(8)); setOnClickListener { choose(Recognizer.EMPTY) } }
-            listView.addView(opt)
-            names.filter { q.isBlank() || it.contains(q.trim(), ignoreCase = true) }.take(40).forEach { n ->
+            if (q.isBlank()) return
+            names.filter { it.contains(q.trim(), ignoreCase = true) }.take(30).forEach { n ->
                 listView.addView(text(n, 15f).apply { setPadding(0, dp(8), 0, dp(8)); setOnClickListener { choose(n) } })
             }
+        }
+        val search = EditText(ctx).apply {
+            hint = "O búscalo por nombre…"; setTextColor(cFg); setHintTextColor(cMuted); isSingleLine = true
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) { fill(s?.toString() ?: "") }
         })
-        content.addView(row(smallBtn("Cancelar") { picking = false; setFocusable(false); rebuild() }))
         content.addView(search)
         content.addView(listView)
-        fill("")
     }
 }

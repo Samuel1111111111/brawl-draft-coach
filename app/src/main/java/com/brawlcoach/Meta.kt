@@ -6,9 +6,20 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Brawler(val name: String, val cls: String, val r: Int, val tier: String, val tags: Set<String>)
+data class Brawler(val id: Int, val name: String, val cls: String, val r: Int, val tier: String, val tags: Set<String>)
 data class MapInfo(val mode: String, val name: String, val en: String, val open: Int, val bush: Int)
-data class Meta(val version: String, val brawlers: List<Brawler>, val maps: List<MapInfo>) {
+
+/** [games, wins] por nombre de brawler. */
+typealias Record = Map<String, IntArray>
+
+class Stats(
+    val battles: Int,
+    val maps: Map<String, Record>,      // por nombre de mapa (inglés, como lo da la API)
+    val modes: Map<String, Record>,
+    val pairs: Map<String, IntArray>    // "A|B" → partidas de A contra B, victorias de A
+)
+
+data class Meta(val version: String, val brawlers: List<Brawler>, val maps: List<MapInfo>, val stats: Stats?) {
     val byName: Map<String, Brawler> = brawlers.associateBy { it.name }
 }
 
@@ -42,7 +53,7 @@ class MetaRepo(private val ctx: Context) {
     /** Descarga el meta desde [url]. Devuelve un mensaje para el usuario. Llamar fuera del hilo principal. */
     fun update(url: String): String = try {
         val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 10000; conn.readTimeout = 10000
+        conn.connectTimeout = 10000; conn.readTimeout = 15000
         conn.setRequestProperty("Cache-Control", "no-cache")
         val text = conn.inputStream.bufferedReader().readText()
         val m = parse(text)
@@ -61,7 +72,7 @@ class MetaRepo(private val ctx: Context) {
                 val b = bs.getJSONObject(i)
                 val t = b.optJSONArray("tags")
                 Brawler(
-                    b.getString("name"), b.getString("cls"), b.getInt("r"), b.getString("tier"),
+                    b.optInt("id", 0), b.getString("name"), b.getString("cls"), b.getInt("r"), b.getString("tier"),
                     (0 until (t?.length() ?: 0)).map { t!!.getString(it) }.toSet()
                 )
             }
@@ -70,7 +81,30 @@ class MetaRepo(private val ctx: Context) {
                 val m = ms.getJSONObject(i)
                 MapInfo(m.getString("mode"), m.getString("name"), m.optString("en"), m.getInt("open"), m.getInt("bush"))
             }
-            return Meta(o.optString("version", "?"), brawlers, maps)
+            val idName = brawlers.associate { it.id.toString() to it.name }
+            val stats = o.optJSONObject("stats")?.let { s ->
+                fun rec(j: JSONObject?): Record {
+                    if (j == null) return emptyMap()
+                    val out = HashMap<String, IntArray>()
+                    for (k in j.keys()) { val a = j.getJSONArray(k); idName[k]?.let { out[it] = intArrayOf(a.getInt(0), a.getInt(1)) } }
+                    return out
+                }
+                val mapsJ = s.optJSONObject("maps")
+                val mapRecs = HashMap<String, Record>()
+                mapsJ?.keys()?.forEach { k -> mapRecs[k] = rec(mapsJ.getJSONObject(k).optJSONObject("b")) }
+                val modesJ = s.optJSONObject("modes")
+                val modeRecs = HashMap<String, Record>()
+                modesJ?.keys()?.forEach { k -> modeRecs[k] = rec(modesJ.getJSONObject(k)) }
+                val pairsJ = s.optJSONObject("pairs")
+                val pairs = HashMap<String, IntArray>()
+                pairsJ?.keys()?.forEach { k ->
+                    val (a, b) = k.split(":").let { it[0] to it.getOrElse(1) { "" } }
+                    val na = idName[a]; val nb = idName[b]
+                    if (na != null && nb != null) { val v = pairsJ.getJSONArray(k); pairs["$na|$nb"] = intArrayOf(v.getInt(0), v.getInt(1)) }
+                }
+                Stats(s.optInt("battles"), mapRecs, modeRecs, pairs)
+            }
+            return Meta(o.optString("version", "?"), brawlers, maps, stats)
         }
     }
 }

@@ -49,7 +49,7 @@ class MainActivity : Activity() {
         col.addView(btn("2. Iniciar coach") { start() })
         col.addView(btn("Detener coach") { startService(Intent(this, CoachService::class.java).setAction(CoachService.ACTION_STOP)) })
         col.addView(p("Al iniciar, Android te pedirá permiso para capturar la pantalla: elige \"Pantalla completa\" (o la app Brawl Stars). " +
-                "Luego abre el juego. Cuando la burbuja te muestre un retrato con \"?\", dile quién es: después lo reconocerá solo."))
+                "Luego abre el juego. Reconoce a los brawlers solo; si alguno sale mal, tócalo en el panel de la burbuja para corregirlo."))
 
         col.addView(h("Meta"))
         metaInfo = p(""); col.addView(metaInfo)
@@ -60,7 +60,10 @@ class MainActivity : Activity() {
             Thread {
                 val msg = MetaRepo(this).update(url.text.toString().trim())
                 if (!msg.startsWith("No")) prefs.edit().putLong("lastUpdate", System.currentTimeMillis()).apply()
-                runOnUiThread { toast(msg); refresh() }
+                runOnUiThread {
+                    toast(msg); refresh()
+                    if (CoachService.running) startService(Intent(this, CoachService::class.java).setAction(CoachService.ACTION_RELOAD))
+                }
             }.start()
         })
         col.addView(p("Se actualiza solo cada pocas horas cuando el coach está activo. Tras un parche de balance, actualizamos el archivo meta.json del repositorio."))
@@ -74,6 +77,11 @@ class MainActivity : Activity() {
         col.addView(h("Calibración"))
         col.addView(p("Si la app no lee bien los huecos de los picks, pulsa \"Diagnóstico\" en la burbuja durante un draft. " +
                 "Se guardan dos imágenes en Imágenes/DraftCoach: la de \"zonas\" muestra en azul y rojo dónde mira. Ajusta aquí hasta que encajen (o mándame la imagen)."))
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "Colocar las zonas automáticamente (recomendado)"; isChecked = prefs.getBoolean("autoAnchor", true)
+            setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("autoAnchor", c).apply() }
+        })
+        col.addView(p("Ajuste fino (normalmente no hace falta tocarlo):"))
         col.addView(slider("Desplazamiento horizontal", "offsetX", -0.25f, 0.25f, 0f))
         col.addView(slider("Desplazamiento vertical", "offsetY", -0.10f, 0.10f, 0f))
         col.addView(slider("Escala", "scale", 0.80f, 1.20f, 1f))
@@ -85,7 +93,7 @@ class MainActivity : Activity() {
             if (!armed) { armed = true; toast("Pulsa otra vez para confirmar"); return@btn }
             armed = false
             if (CoachService.running) startService(Intent(this, CoachService::class.java).setAction(CoachService.ACTION_CLEAR))
-            else Recognizer(File(filesDir, "learned.json")).clear()
+            else PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json")).clearLearned()
             refresh()
         })
         refresh()
@@ -96,8 +104,8 @@ class MainActivity : Activity() {
     private fun refresh() {
         val m = MetaRepo(this).meta
         metaInfo.text = "Versión del meta: ${m.version} · ${m.brawlers.size} brawlers · ${m.maps.size} mapas"
-        val r = Recognizer(File(filesDir, "learned.json"))
-        learnedInfo.text = "Brawlers aprendidos: ${r.labels.count { it != Recognizer.EMPTY }} (${r.size} ejemplos)"
+        val b = PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json"))
+        learnedInfo.text = "Correcciones guardadas: ${b.learnedCount}. Los retratos oficiales de todos los brawlers se descargan solos al iniciar el coach."
     }
 
     private fun prefField(key: String, hint: String) = EditText(this).apply {

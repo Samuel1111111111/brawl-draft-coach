@@ -13,13 +13,14 @@ import kotlin.math.min
 
 /**
  * Lee una captura de la pantalla de draft.
- * Posiciones medidas sobre la pantalla de draft de competitivo (en unidades de la altura de pantalla,
- * desde el borde izquierdo). Se pueden ajustar desde la app con "Desplazamiento" y "Escala".
+ * Las posiciones están en unidades de la altura de pantalla (H). Se colocan solas usando como referencia
+ * el texto del modo (p. ej. "NOQUEO"), y se pueden afinar a mano desde la app.
  */
-class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: MetaRepo, private val rec: Recognizer) {
+class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: MetaRepo, private val bank: PortraitBank) {
 
     data class Line(val raw: String, val norm: String, val box: Rect)
-    data class Slot(val kind: String, val index: Int, val rect: Rect, val label: String?, val feat: FloatArray, val crop: Bitmap)
+    /** Un hueco del draft. [match] es null si el hueco está vacío. */
+    data class Slot(val kind: String, val index: Int, val rect: Rect, val match: Match?)
     data class Frame(
         val inDraft: Boolean, val mode: String? = null, val map: MapInfo? = null, val mapRaw: String? = null,
         val yourTurn: Boolean = false, val allies: List<Slot> = emptyList(), val enemies: List<Slot> = emptyList(),
@@ -28,21 +29,25 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
 
     private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-    /** Rectángulos de los huecos [x1, y1, x2, y2] en unidades de altura de pantalla. */
     private val allyBoxes = listOf(
         floatArrayOf(0.02f, 0.095f, 0.17f, 0.235f),
         floatArrayOf(0.02f, 0.255f, 0.17f, 0.39f),
         floatArrayOf(0.02f, 0.41f, 0.17f, 0.545f),
     )
-    private val enemyBoxes = listOf(0.12f, 0.27f, 0.425f).map { cx ->
-        floatArrayOf(cx - 0.055f, 0.595f, cx + 0.055f, 0.70f)
-    }
+    private val enemyBoxes = listOf(0.12f, 0.27f, 0.425f).map { cx -> floatArrayOf(cx - 0.062f, 0.615f, cx + 0.062f, 0.74f) }
     private val tileSize = 0.135f
+    /** Dónde empieza el texto del modo en la pantalla de referencia. */
+    private val modeTextX = 0.678f
+    private val modeTextY = 0.018f
+
+    // Desplazamiento automático (suavizado entre capturas)
+    private var autoX = Float.NaN
+    private var autoY = Float.NaN
 
     fun regions(h: Int): Pair<List<Rect>, List<Rect>> {
         val s = prefs.getFloat("scale", 1f) * h
-        val ox = prefs.getFloat("offsetX", 0f) * h
-        val oy = prefs.getFloat("offsetY", 0f) * h
+        val ox = (prefs.getFloat("offsetX", 0f) + (if (autoX.isNaN()) 0f else autoX)) * h
+        val oy = (prefs.getFloat("offsetY", 0f) + (if (autoY.isNaN()) 0f else autoY)) * h
         fun r(b: FloatArray) = Rect((ox + b[0] * s).toInt(), (oy + b[1] * s).toInt(), (ox + b[2] * s).toInt(), (oy + b[3] * s).toInt())
         return allyBoxes.map(::r) to enemyBoxes.map(::r)
     }
@@ -56,11 +61,19 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         var modeLine: Line? = null; var mode: String? = null
         loop@ for (l in lines) for ((k, m) in Modes.KEYS) if (l.norm.contains(k)) { modeLine = l; mode = m; break@loop }
         val draftUi = lines.any { val n = it.norm
-            n.contains("BUSCAR") || n == "VS" || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") }
-        if (mode == null || !draftUi) return Frame(false, lines = lines)
+            n.contains("BUSCAR") || n == "VS" || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") || n.contains("ELEGIDO") }
+        if (mode == null || modeLine == null || !draftUi) return Frame(false, lines = lines)
+
+        val h = bmp.height
+        // Ancla: el texto del modo. Si en tu pantalla está movido, movemos todas las zonas igual.
+        if (prefs.getBoolean("autoAnchor", true)) {
+            val ax = (modeLine.box.left.toFloat() / h - modeTextX * prefs.getFloat("scale", 1f)).coerceIn(-0.3f, 0.3f)
+            val ay = (modeLine.box.top.toFloat() / h - modeTextY).coerceIn(-0.08f, 0.08f)
+            autoX = if (autoX.isNaN()) ax else autoX * 0.7f + ax * 0.3f
+            autoY = if (autoY.isNaN()) ay else autoY * 0.7f + ay * 0.3f
+        } else { autoX = 0f; autoY = 0f }
 
         val meta = metaRepo.meta
-        // Mapa: la línea que más se parezca a un mapa conocido
         var bestMap: MapInfo? = null; var bestScore = 0.0
         for (l in lines) {
             if (l.norm.length < 4 || l === modeLine) continue
@@ -71,8 +84,7 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
             }
         }
         if (bestScore < 0.78) bestMap = null
-        // Texto justo debajo del modo (para avisar de mapas que no están en la lista)
-        val ml = modeLine!!
+        val ml = modeLine
         val mapRaw = lines.filter { it !== ml && it.box.top >= ml.box.centerY() &&
                 it.box.top < ml.box.bottom + ml.box.height() * 2 &&
                 it.box.left < ml.box.right && it.box.right > ml.box.left }
@@ -80,25 +92,27 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
 
         val yourTurn = lines.any { it.norm.contains("TE TOCA") }
 
-        val h = bmp.height
         val (aR, eR) = regions(h)
-        fun slot(kind: String, i: Int, r: Rect): Slot? {
-            val c = Recognizer.crop(bmp, r) ?: return null
-            val f = Recognizer.feature(c)
-            return Slot(kind, i, r, rec.classify(f), f, c)
-        }
-        val allies = aR.mapIndexedNotNull { i, r -> slot("aliado", i, r) }
-        val enemies = eR.mapIndexedNotNull { i, r -> slot("rival", i, r) }
+        val allies = aR.mapIndexed { i, r -> slot(bmp, "aliado", i, r, emptyIfBlue = true) }
+        val enemies = eR.mapIndexed { i, r -> slot(bmp, "rival", i, r, emptyIfBlue = false) }
 
-        // Baneos: casillas de la cuadrícula marcadas "BLOQUEADO"
-        val s = prefs.getFloat("scale", 1f) * h
-        val tile = (tileSize * s).toInt()
+        // Baneos: casillas de la cuadrícula con el texto "BLOQUEADO"
+        val tile = (tileSize * prefs.getFloat("scale", 1f) * h).toInt()
         val bans = lines.filter { it.norm.contains("BLOQUE") }.mapIndexedNotNull { i, l ->
-            val cx = l.box.centerX(); val bottom = l.box.bottom + (0.01f * s).toInt()
-            // Solo la parte de arriba de la casilla (sin el texto rojo)
-            slot("baneo", i, Rect(cx - tile / 2, bottom - tile, cx + tile / 2, bottom - (tile * 0.4f).toInt()))
+            val cx = l.box.centerX(); val bottom = l.box.bottom + (0.01f * h).toInt()
+            val r = Rect(cx - tile / 2, bottom - tile, cx + tile / 2, bottom)
+            bank.match(bmp, r)?.takeIf { it.score >= 0.45f }?.let { Slot("baneo", i, r, it) }
         }
         return Frame(true, mode, bestMap, mapRaw, yourTurn, allies, enemies, bans, lines)
+    }
+
+    private fun slot(bmp: Bitmap, kind: String, i: Int, r: Rect, emptyIfBlue: Boolean): Slot {
+        val c = PortraitBank.crop(bmp, r) ?: return Slot(kind, i, r, null)
+        val (blue, red) = Features.colorShare(c)
+        // Hueco vacío: silueta "?" sobre azul (tu equipo) o sobre rojo (rivales)
+        if (emptyIfBlue && blue >= 0.6f) return Slot(kind, i, r, null)
+        if (!emptyIfBlue && red >= 0.7f) return Slot(kind, i, r, null)
+        return Slot(kind, i, r, bank.match(bmp, r))
     }
 
     companion object {

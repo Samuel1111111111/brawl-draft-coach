@@ -48,8 +48,8 @@ class CoachService : Service(), Overlay.Callbacks {
 
     private val prefs by lazy { getSharedPreferences("coach", MODE_PRIVATE) }
     private val metaRepo by lazy { MetaRepo(this) }
-    private val rec by lazy { Recognizer(File(filesDir, "learned.json")) }
-    private val analyzer by lazy { DraftAnalyzer(prefs, metaRepo, rec) }
+    private val bank by lazy { PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json")) }
+    private val analyzer by lazy { DraftAnalyzer(prefs, metaRepo, bank) }
     private var overlay: Overlay? = null
 
     private var projection: MediaProjection? = null
@@ -63,14 +63,14 @@ class CoachService : Service(), Overlay.Callbacks {
     private var mode: String? = null
     private var map: MapInfo? = null
     private var mapRaw: String? = null
-    private val bans = LinkedHashSet<String>()
-    private val allies = arrayOfNulls<String>(3)
-    private val enemies = arrayOfNulls<String>(3)
+    private val bans = LinkedHashMap<String, Det>()
+    private val allies = arrayOfNulls<Det>(3)
+    private val enemies = arrayOfNulls<Det>(3)
+    /** Correcciones hechas en este draft: clave del hueco → nombre (o "" si está vacío). */
+    private val overrides = HashMap<String, String>()
     private var yourTurn = false
     private var inDraft = false
     private var lastDraftAt = 0L
-    private val unknowns = mutableListOf<Unknown>()
-    private var unknownSeq = 0L
     private var lastBitmap: Bitmap? = null
     private var lastFrame: DraftAnalyzer.Frame? = null
 
@@ -79,8 +79,8 @@ class CoachService : Service(), Overlay.Callbacks {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_CLEAR -> { bg.post { rec.clear(); synchronized(unknowns) { unknowns.clear() } }; return START_NOT_STICKY }
-            ACTION_RELOAD -> { bg.post { metaRepo.update(prefs.getString("metaUrl", DEFAULT_META_URL)!!); publish() }; return START_NOT_STICKY }
+            ACTION_CLEAR -> { bg.post { bank.clearLearned() }; return START_NOT_STICKY }
+            ACTION_RELOAD -> { bg.post { metaRepo.reload(); bank.load(metaRepo.meta); publish() }; return START_NOT_STICKY }
         }
         if (projection != null) return START_NOT_STICKY
         startForegroundNow()
@@ -101,7 +101,7 @@ class CoachService : Service(), Overlay.Callbacks {
 
         overlay = Overlay(this, this, metaRepo).also { it.show() }
         running = true
-        bg.post { maybeAutoUpdate() }
+        bg.post { maybeAutoUpdate(); bank.load(metaRepo.meta); publish() }
         bg.postDelayed(tick, 800)
         return START_NOT_STICKY
     }
@@ -160,6 +160,7 @@ class CoachService : Service(), Overlay.Callbacks {
     }
 
     private fun process(bmp: Bitmap) {
+        if (!bank.ready) { publish(); return }
         val f = analyzer.analyze(bmp)
         lastBitmap = bmp; lastFrame = f
         val now = SystemClock.elapsedRealtime()
@@ -175,41 +176,52 @@ class CoachService : Service(), Overlay.Callbacks {
         yourTurn = f.yourTurn
         f.allies.forEach { applySlot(it, allies) }
         f.enemies.forEach { applySlot(it, enemies) }
-        f.bans.forEach { s -> when (s.label) { null -> addUnknown(s); Recognizer.EMPTY -> {}; else -> bans += s.label } }
+        for (s in f.bans) {
+            val m = s.match ?: continue
+            if (bans.values.any { it.name == m.name }) continue
+            // Si ya hay un baneo casi idéntico (misma casilla), no lo dupliques
+            if (bans.values.any { Features.dot(it.feat, m.feat) > 0.97f }) continue
+            val key = "baneo:${m.name}"
+            bans[key] = det(key, "baneo", m)
+        }
         publish()
     }
 
-    private fun applySlot(s: DraftAnalyzer.Slot, arr: Array<String?>) {
-        when (s.label) {
-            null -> addUnknown(s)
-            Recognizer.EMPTY -> arr[s.index] = null
-            else -> arr[s.index] = s.label
+    private fun det(key: String, kind: String, m: Match): Det {
+        val o = overrides[key]
+        return if (o != null) Det(key, kind, o, 1f, m.alternatives, m.feat, m.crop, true)
+               else Det(key, kind, m.name, m.score, m.alternatives, m.feat, m.crop, false)
+    }
+
+    private fun applySlot(s: DraftAnalyzer.Slot, arr: Array<Det?>) {
+        val key = "${s.kind}:${s.index}"
+        val o = overrides[key]
+        val m = s.match
+        arr[s.index] = when {
+            o == "" -> null
+            m == null -> if (o != null) arr[s.index] else null
+            else -> det(key, s.kind, m)
         }
     }
 
-    private fun addUnknown(s: DraftAnalyzer.Slot) = synchronized(unknowns) {
-        if (unknowns.any { Recognizer.sim(it.feat, s.feat) >= Recognizer.THRESHOLD }) return@synchronized
-        if (unknowns.size >= 8) unknowns.removeAt(0)
-        val label = "${s.kind} ${s.index + 1}"
-        unknowns += Unknown(++unknownSeq, label, s.feat, s.crop)
-    }
-
     private fun resetDraft() {
-        mode = null; map = null; mapRaw = null; bans.clear(); allies.fill(null); enemies.fill(null)
+        mode = null; map = null; mapRaw = null; bans.clear(); allies.fill(null); enemies.fill(null); overrides.clear()
         metaRepo.reload() // por si se actualizó el meta desde la app
     }
 
     private fun publish() {
         val m = mode
-        val en = enemies.filterNotNull(); val al = allies.filterNotNull()
+        val en = enemies.filterNotNull(); val al = allies.filterNotNull(); val bn = bans.values.toList()
         val slot = when (en.size + al.size) { 0 -> 0; 1, 2 -> 1; 3, 4 -> 2; else -> 3 }
         val fav = csv("favorites"); val off = csv("notOwned")
         val recs = if (m != null && inDraft) Engine.recommend(metaRepo.meta, m, map?.open ?: 1, map?.bush ?: 1,
-            bans, en, al, slot, fav, off).take(3) else emptyList()
+            bn.map { it.name }, en.map { it.name }, al.map { it.name }, slot, fav, off, map?.en).take(3) else emptyList()
         val title = if (m == null || !inDraft) "Esperando un draft" else
             "${Modes.NAMES[m]} · " + (map?.name ?: mapRaw?.let { "$it (mapa no reconocido)" } ?: "mapa ?")
-        val status = "Meta ${metaRepo.meta.version} · ${rec.labels.size} brawlers aprendidos" + if (yourTurn) " · ¡TE TOCA!" else ""
-        val ui = UiState(inDraft, title, status, bans.toList(), en, al, recs, synchronized(unknowns) { unknowns.toList() }, yourTurn)
+        val st = metaRepo.meta.stats
+        val status = (if (!bank.ready) bank.progress else "Meta ${metaRepo.meta.version}" +
+                (if (st != null) " · ${st.battles} partidas reales" else "")) + if (yourTurn) " · ¡TE TOCA!" else ""
+        val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn)
         main.post { overlay?.render(ui) }
     }
 
@@ -224,17 +236,23 @@ class CoachService : Service(), Overlay.Callbacks {
     }
 
     // ---------- Callbacks de la burbuja (hilo principal) ----------
-    override fun onLabel(u: Unknown, label: String) {
+    override fun onCorrect(d: Det, name: String?) {
         bg.post {
-            rec.add(label, u.feat)
-            synchronized(unknowns) { unknowns.removeAll { it.id == u.id || Recognizer.sim(it.feat, u.feat) >= Recognizer.THRESHOLD } }
-            lastBitmap?.let { process(it) }
+            if (d.kind == "baneo") {
+                bans.remove(d.key)
+                if (name != null) { bans["baneo:$name"] = Det("baneo:$name", d.kind, name, 1f, d.alternatives, d.feat, d.crop, true); bank.learn(name, d.feat) }
+            } else {
+                overrides[d.key] = name ?: ""
+                if (name != null) bank.learn(name, d.feat)
+                val arr = if (d.kind == "aliado") allies else enemies
+                val idx = d.key.substringAfter(":").toIntOrNull() ?: return@post
+                arr[idx] = if (name == null) null else Det(d.key, d.kind, name, 1f, d.alternatives, d.feat, d.crop, true)
+            }
+            publish()
         }
     }
 
-    override fun onDismiss(u: Unknown) { bg.post { synchronized(unknowns) { unknowns.removeAll { it.id == u.id } } } }
-
-    override fun onResetDraft() { bg.post { resetDraft(); synchronized(unknowns) { unknowns.clear() }; publish() } }
+    override fun onResetDraft() { bg.post { resetDraft(); publish() } }
 
     override fun onStop() { stopSelf() }
 
@@ -255,6 +273,9 @@ class CoachService : Service(), Overlay.Callbacks {
         aR.forEach { c.drawRect(it, paint(Color.CYAN, 3f)) }
         eR.forEach { c.drawRect(it, paint(Color.RED, 3f)) }
         lastFrame?.bans?.forEach { c.drawRect(it.rect, paint(Color.YELLOW, 3f)) }
+        lastFrame?.let { fr -> (fr.allies + fr.enemies + fr.bans).forEach { sl ->
+            c.drawText(sl.match?.let { "${it.name} ${(it.score * 100).toInt()}%" } ?: "vacío", sl.rect.left.toFloat(), sl.rect.bottom + 14f,
+                Paint().apply { color = Color.WHITE; textSize = 14f; setShadowLayer(2f, 1f, 1f, Color.BLACK) }) } }
         lastFrame?.lines?.forEach { c.drawRect(it.box, paint(Color.GREEN, 1f)) }
         val ts = System.currentTimeMillis()
         return try {

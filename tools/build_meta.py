@@ -1,0 +1,130 @@
+"""
+Genera data/meta.json para la app.
+
+- Sin clave: copia data/base.json (clases, rangos, tags y tiers puestos a mano).
+- Con BS_API_KEY (API oficial de Brawl Stars a través del proxy de RoyaleAPI):
+    * nombres oficiales de todos los brawlers por su ID
+    * mapas de la rotación actual
+    * estadísticas REALES de competitivo: partidas recientes de los mejores jugadores,
+      % de victorias por mapa / modo / brawler y enfrentamientos brawler contra brawler.
+"""
+import json, os, sys, time, datetime, urllib.request, urllib.parse
+from collections import defaultdict
+
+KEY = os.environ.get("BS_API_KEY", "").strip()
+API = "https://bsproxy.royaleapi.dev/v1"
+MODES = {"gemGrab": "gem", "brawlBall": "ball", "heist": "heist", "bounty": "bounty",
+         "hotZone": "zone", "knockout": "ko"}
+RANKED = {"soloRanked", "teamRanked"}
+
+base = json.load(open("data/base.json"))
+brawlers = {b["id"]: dict(b) for b in base["brawlers"]}
+maps = list(base["maps"])
+stats = None
+
+
+def get(path):
+    req = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + KEY, "Accept": "application/json"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(2 + attempt * 3); continue
+            if e.code == 404:
+                return None
+            raise
+        except Exception:
+            time.sleep(1)
+    return None
+
+
+def pretty(name):
+    special = {"8-BIT": "8-Bit", "MR. P": "Mr. P", "R-T": "R-T", "EL PRIMO": "El Primo",
+               "LARRY & LAWRIE": "Larry & Lawrie", "JAE-YONG": "Jae-Yong"}
+    return special.get(name, name.title())
+
+
+if KEY:
+    items = get("/brawlers")["items"]
+    for it in items:
+        b = brawlers.setdefault(it["id"], {"id": it["id"], "cls": "D", "r": 2, "tier": "C", "tags": [], "pending": True})
+        b["name"] = pretty(it["name"])
+    print(len(items), "brawlers oficiales")
+
+    known = {m["en"] for m in maps}
+    for ev in get("/events/rotation") or []:
+        e = ev.get("event", {})
+        mode = MODES.get(e.get("mode"))
+        if mode and e.get("map") and e["map"] not in known:
+            maps.append({"mode": mode, "name": e["map"], "en": e["map"], "open": 1, "bush": 1})
+            known.add(e["map"])
+
+    tags = []
+    for path in ["/rankings/global/players?limit=200", "/rankings/ES/players?limit=100",
+                 "/rankings/MX/players?limit=100", "/rankings/US/players?limit=100"]:
+        r = get(path)
+        for p in (r or {}).get("items", []):
+            if p["tag"] not in tags: tags.append(p["tag"])
+    print(len(tags), "jugadores")
+
+    seen = set()
+    per_map = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    per_mode = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    overall = defaultdict(lambda: [0, 0])
+    pairs = defaultdict(lambda: [0, 0])
+    map_mode = {}
+    for i, tag in enumerate(tags):
+        log = get("/players/" + urllib.parse.quote(tag) + "/battlelog")
+        for it in (log or {}).get("items", []):
+            b = it.get("battle", {})
+            if b.get("type") not in RANKED: continue
+            teams = b.get("teams")
+            if not teams or len(teams) != 2 or b.get("result") not in ("victory", "defeat"): continue
+            key = it.get("battleTime", "") + "|" + "|".join(sorted(p["tag"] for t in teams for p in t))
+            if key in seen: continue
+            seen.add(key)
+            mine = 0 if any(p["tag"] == tag for p in teams[0]) else 1
+            winner = mine if b["result"] == "victory" else 1 - mine
+            mp = (it.get("event") or {}).get("map") or "?"
+            mode = MODES.get(b.get("mode"))
+            if mode: map_mode[mp] = mode
+            for ti, t in enumerate(teams):
+                won = 1 if ti == winner else 0
+                for p in t:
+                    bid = p["brawler"]["id"]
+                    for d in (per_map[mp][bid], per_mode[mode][bid], overall[bid]):
+                        d[0] += 1; d[1] += won
+                    for q in teams[1 - ti]:
+                        pr = pairs[f'{bid}:{q["brawler"]["id"]}']
+                        pr[0] += 1; pr[1] += won
+        if i % 50 == 0: print(i, "jugadores leídos,", len(seen), "partidas")
+        time.sleep(0.05)
+
+    n = len(seen)
+    print(n, "partidas de competitivo")
+    if n >= 200:
+        # Tiers a partir del % de victorias ajustado (los que casi no se juegan se acercan al 50%)
+        adj = {bid: (w + 10) / (g + 20) for bid, (g, w) in overall.items() if g >= 15}
+        ranked_ids = sorted(adj, key=lambda x: -adj[x])
+        for k, bid in enumerate(ranked_ids):
+            q = k / max(1, len(ranked_ids) - 1)
+            if bid in brawlers:
+                brawlers[bid]["tier"] = "S" if q < 0.08 else "A" if q < 0.28 else "B" if q < 0.62 else "C" if q < 0.9 else "D"
+        stats = {
+            "battles": n,
+            "maps": {mp: {"mode": map_mode.get(mp), "b": {str(k): v for k, v in d.items()}} for mp, d in per_map.items()},
+            "modes": {md: {str(k): v for k, v in d.items()} for md, d in per_mode.items() if md},
+            "pairs": {k: v for k, v in pairs.items() if v[0] >= 8},
+        }
+
+out = {
+    "version": datetime.date.today().isoformat() + (" (datos reales)" if stats else ""),
+    "brawlers": sorted(brawlers.values(), key=lambda b: b["id"]),
+    "maps": maps,
+}
+if stats: out["stats"] = stats
+os.makedirs("data", exist_ok=True)
+json.dump(out, open("data/meta.json", "w"), ensure_ascii=False, separators=(",", ":"))
+print("meta.json:", len(out["brawlers"]), "brawlers,", len(maps), "mapas,", "con estadísticas" if stats else "sin estadísticas")

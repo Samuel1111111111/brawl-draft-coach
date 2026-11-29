@@ -73,9 +73,19 @@ object Engine {
      * @param slot 0 = primer pick … 3 = último pick
      * @param owned si no es null, solo se recomiendan estos brawlers
      */
+    /** % de victorias ajustado: con pocas partidas se acerca al 50 %. */
+    private fun adj(r: IntArray?, prior: Int = 12): Double? =
+        r?.let { (it[1] + prior / 2.0) / (it[0] + prior) }
+
+    private fun pct(x: Double) = "${(x * 100).toInt()}%"
+
     fun recommend(meta: Meta, mode: String, open: Int, bush: Int, bans: Collection<String>,
                   enemyNames: List<String>, allyNames: List<String>, slot: Int,
-                  favorites: Set<String> = emptySet(), notOwned: Set<String> = emptySet()): List<Rec> {
+                  favorites: Set<String> = emptySet(), notOwned: Set<String> = emptySet(),
+                  mapEn: String? = null): List<Rec> {
+        val st = meta.stats
+        val mapRec = mapEn?.let { st?.maps?.get(it) }?.takeIf { r -> r.values.sumOf { it[0] } >= 60 }
+        val modeRec = st?.modes?.get(mode)?.takeIf { r -> r.values.sumOf { it[0] } >= 60 }
         val taken = (bans + enemyNames + allyNames).toSet()
         val enemies = enemyNames.mapNotNull { meta.byName[it] }
         val allies = allyNames.mapNotNull { meta.byName[it] }
@@ -88,13 +98,33 @@ object Engine {
             val rs = mutableListOf<Reason>()
             var s = tier(b)
             if (b.tier == "S" || b.tier == "A") rs += Reason(1.5, "Tier ${b.tier} en el meta")
-            s += mapFit(b, mode, open, bush, rs) * 1.2
+            // Datos reales de competitivo: % de victorias en este mapa (o en este modo)
+            val real = mapRec?.let { adj(it[b.name]) to "en este mapa" } ?: modeRec?.let { adj(it[b.name]) to "en este modo" }
+            if (real?.first != null) {
+                val wr = real.first!!
+                val v = (wr - 0.5) * (if (mapRec != null) 45 else 30)
+                s += v
+                if (abs(v) >= 1) rs += Reason(v, "${pct(wr)} de victorias ${real.second}")
+                s += mapFit(b, mode, open, bush, rs) * 0.5
+            } else {
+                s += mapFit(b, mode, open, bush, rs) * 1.2
+            }
 
             var c = 0.0
             for (e in enemies) {
-                val m = matchup(b, e); c += m
-                if (m >= 1.5) rs += Reason(m, "Gana a ${e.name}")
-                else if (m <= -1.5) rs += Reason(m, "Sufre contra ${e.name}")
+                val pr = st?.pairs?.get("${b.name}|${e.name}")
+                val m = if (pr != null && pr[0] >= 12) {
+                    val wr = adj(pr, 16)!!
+                    val v = (wr - 0.5) * 16 * 0.7 + matchup(b, e) * 0.3
+                    if (abs(v) >= 1.5) rs += Reason(v, (if (v > 0) "Gana a ${e.name}" else "Pierde contra ${e.name}") + " (${pct(wr)} en ${pr[0]} partidas)")
+                    v
+                } else {
+                    val v = matchup(b, e)
+                    if (v >= 1.5) rs += Reason(v, "Gana a ${e.name}")
+                    else if (v <= -1.5) rs += Reason(v, "Sufre contra ${e.name}")
+                    v
+                }
+                c += m
             }
             s += c * cw
 
