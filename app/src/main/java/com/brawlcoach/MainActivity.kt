@@ -93,7 +93,7 @@ class MainActivity : Activity() {
             if (!armed) { armed = true; toast("Pulsa otra vez para confirmar"); return@btn }
             armed = false
             if (CoachService.running) startService(Intent(this, CoachService::class.java).setAction(CoachService.ACTION_CLEAR))
-            else PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json")).clearLearned()
+            else PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v3.json")).clearLearned()
             refresh()
         })
         refresh()
@@ -104,7 +104,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         val m = MetaRepo(this).meta
         metaInfo.text = "Versión del meta: ${m.version} · ${m.brawlers.size} brawlers · ${m.maps.size} mapas"
-        val b = PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json"))
+        val b = PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v3.json"))
         learnedInfo.text = "Correcciones guardadas: ${b.learnedCount}. Los retratos oficiales de todos los brawlers se descargan solos al iniciar el coach."
     }
 

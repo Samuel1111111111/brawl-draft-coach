@@ -132,7 +132,7 @@
   {"mode": "bounty", "name": "Estrella fugaz", "en": "Shooting Star", "open": 0, "bush": 1},
   {"mode": "bounty", "name": "Escondite", "en": "Hideout", "open": 1, "bush": 1},
   {"mode": "bounty", "name": "Pastel de capas", "en": "Layer Cake", "open": 2, "bush": 0},
-  {"mode": "bounty", "name": "Temporada seca", "en": "Dry Season", "open": 1, "bush": 1},
+  {"mode": "bounty", "name": "Sequía sanguinaria", "en": "Dry Season", "open": 1, "bush": 1},
   {"mode": "zone", "name": "Escarabajos en duelo", "en": "Dueling Beetles", "open": 1, "bush": 1},
   {"mode": "zone", "name": "Anillo de fuego", "en": "Ring of Fire", "open": 1, "bush": 0},
   {"mode": "zone", "name": "Negocio abierto", "en": "Open Business", "open": 1, "bush": 0},

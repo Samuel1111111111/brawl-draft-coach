@@ -1,6 +1,8 @@
 package com.brawlcoach
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.content.res.AssetManager
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import org.json.JSONArray
@@ -16,7 +18,7 @@ data class Match(val name: String, val score: Float, val alternatives: List<Stri
  * Retratos oficiales de todos los brawlers (descargados del CDN público de Brawlify y guardados en el móvil)
  * + las correcciones que haga el usuario. Compara cada hueco del draft con todos ellos.
  */
-class PortraitBank(private val dir: File, private val learnedFile: File) {
+class PortraitBank(private val dir: File, private val learnedFile: File, private val assets: AssetManager? = null) {
     private class Ref(val name: String, val feats: List<FloatArray>)
     private class Learned(val name: String, val feat: FloatArray)
 
@@ -37,6 +39,18 @@ class PortraitBank(private val dir: File, private val learnedFile: File) {
             ref(b.name, File(dir, "${b.id}.png"), "https://cdn.brawlify.com/brawlers/borderless/${b.id}.png")?.let { out += it }
             // Los baneos se muestran como "pins" (emoji) pequeños
             ref(b.name, File(dir, "pin_${b.id}.png"), "https://cdn.brawlify.com/brawlers/emoji/${b.id}.png")?.let { outPins += it }
+        }
+        // Ejemplos reales sacados de capturas del juego (assets/seeds): pin_<Nombre>_n.png / pick_<Nombre>_n.png
+        val valid = meta.byName.keys
+        assets?.list("seeds")?.forEach { f ->
+            val parts = f.removeSuffix(".png").split("_")
+            if (parts.size < 3 || parts[1] !in valid) return@forEach
+            val bmp = assets.open("seeds/$f").use { BitmapFactory.decodeStream(it) } ?: return@forEach
+            if (parts[0] == "pin") outPins += Ref(parts[1], listOf(pinFeat(PortraitBank.pinRect(bmp)))) 
+            else out += Ref(parts[1], listOf(0f, 0.08f).map { z ->
+                val x = (bmp.width * z).toInt(); val y = (bmp.height * z).toInt()
+                Features.of(Bitmap.createBitmap(bmp, x, y, bmp.width - 2 * x, bmp.height - 2 * y))
+            })
         }
         refs = out; pins = outPins
         progress = if (out.isEmpty()) "No se pudieron descargar los retratos (¿sin internet?)" else "${out.size} retratos listos"
@@ -69,12 +83,14 @@ class PortraitBank(private val dir: File, private val learnedFile: File) {
         val base = crop(bmp, r) ?: return null
         val variants = ArrayList<FloatArray>(27)
         val w = r.width().toFloat(); val h = r.height().toFloat()
-        for (sc in floatArrayOf(0.85f, 1f, 1.15f)) for (dx in floatArrayOf(-0.2f, 0f, 0.2f)) for (dy in floatArrayOf(-0.2f, 0f, 0.2f)) {
+        val scs = if (pin) floatArrayOf(0.9f, 1f, 1.1f) else floatArrayOf(0.85f, 1f, 1.15f)
+        val ds = if (pin) floatArrayOf(-0.12f, 0f, 0.12f) else floatArrayOf(-0.2f, 0f, 0.2f)
+        for (sc in scs) for (dx in ds) for (dy in ds) {
             val cx = r.exactCenterX() + dx * w; val cy = r.exactCenterY() + dy * h
             val rr = Rect((cx - w * sc / 2).toInt(), (cy - h * sc / 2).toInt(), (cx + w * sc / 2).toInt(), (cy + h * sc / 2).toInt())
-            crop(bmp, rr)?.let { variants += Features.of(it) }
+            crop(bmp, rr)?.let { variants += if (pin) pinFeat(it) else Features.of(it) }
         }
-        val baseFeat = Features.of(base)
+        val baseFeat = if (pin) pinFeat(base) else Features.of(base)
         val scores = HashMap<String, Float>()
         for (ref in (if (pin) pins else refs)) {
             var best = -1f
@@ -86,7 +102,7 @@ class PortraitBank(private val dir: File, private val learnedFile: File) {
             for (l in learned) {
                 var best = -1f
                 for (v in variants) { val d = Features.dot(l.feat, v); if (d > best) best = d }
-                val s = best + 0.05f
+                val s = best + 0.02f
                 if (s > (scores[l.name] ?: -1f)) scores[l.name] = s
             }
         }
@@ -122,7 +138,12 @@ class PortraitBank(private val dir: File, private val learnedFile: File) {
         learnedFile.writeText(JSONObject().put("examples", arr).toString())
     }
 
+    private fun pinFeat(b: Bitmap) = Features.of(Features.maskBackground(b).first)
+
     companion object {
+        /** El pin ocupa la parte de arriba-izquierda del hueco; abajo-derecha está el ⊘. */
+        fun pinRect(b: Bitmap): Bitmap = Bitmap.createBitmap(b, 0, 0, (b.width * 0.85f).toInt(), (b.height * 0.925f).toInt())
+
         fun crop(bmp: Bitmap, r: Rect): Bitmap? {
             val x = r.left.coerceIn(0, bmp.width - 1); val y = r.top.coerceIn(0, bmp.height - 1)
             val w = r.right.coerceAtMost(bmp.width) - x; val h = r.bottom.coerceAtMost(bmp.height) - y

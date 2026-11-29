@@ -83,6 +83,23 @@ object Features {
         return out
     }
 
+    /**
+     * Pone en negro el fondo azul/rojo y el símbolo ⊘ de los iconos de baneo (los iconos oficiales van sobre negro).
+     * Devuelve la imagen limpia y qué parte era fondo (si casi todo es fondo, el hueco está vacío).
+     */
+    fun maskBackground(src: Bitmap): Pair<Bitmap, Float> {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h); src.getPixels(px, 0, w, 0, 0, w, h)
+        var bg = 0
+        for (i in px.indices) {
+            val c = px[i]; val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+            if ((b > r + 40 && b > g + 20) || (r > g + 60 && r > b + 50)) { px[i] = Color.BLACK; bg++ }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        return out to bg / px.size.toFloat()
+    }
+
     /** Proporción de píxeles azules / rojos (para detectar huecos vacíos con "?"). */
     fun colorShare(src: Bitmap): Pair<Float, Float> {
         val s = Bitmap.createScaledBitmap(src, 24, 24, true)

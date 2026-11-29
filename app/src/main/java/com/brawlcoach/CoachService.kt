@@ -48,7 +48,7 @@ class CoachService : Service(), Overlay.Callbacks {
 
     private val prefs by lazy { getSharedPreferences("coach", MODE_PRIVATE) }
     private val metaRepo by lazy { MetaRepo(this) }
-    private val bank by lazy { PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v2.json")) }
+    private val bank by lazy { PortraitBank(File(filesDir, "portraits"), File(filesDir, "learned_v3.json"), assets) }
     private val analyzer by lazy { DraftAnalyzer(prefs, metaRepo, bank) }
     private var overlay: Overlay? = null
 

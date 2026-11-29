@@ -109,12 +109,13 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         val allies = aR.mapIndexed { i, r -> slot(bmp, "aliado", i, r, emptyIfBlue = true) }
         val enemies = eR.mapIndexed { i, r -> slot(bmp, "rival", i, r, emptyIfBlue = false) }
 
-        val bans = banRegions(h).mapIndexed { i, r ->
+        val bans = banRegions(h).mapIndexed { i, full ->
+            // Solo la zona del pin (sin el ⊘ de abajo a la derecha)
+            val r = Rect(full.left, full.top, full.left + (full.width() * 0.85f).toInt(), full.top + (full.height() * 0.925f).toInt())
             val c = PortraitBank.crop(bmp, r)
             val m = if (c == null) null else {
-                val (blue, red) = Features.colorShare(c)
-                val empty = if (i < 3) blue >= 0.55f else red >= 0.55f
-                if (empty) null else bank.match(bmp, r, pin = true)?.takeIf { it.score >= 0.5f }
+                val (_, bgShare) = Features.maskBackground(c)
+                if (bgShare >= 0.85f) null else bank.match(bmp, r, pin = true)?.takeIf { it.score >= 0.45f }
             }
             Slot("baneo", i, r, m)
         }
