@@ -66,13 +66,20 @@ if KEY:
             known.add(e["map"])
 
     tags = []
-    for path in ["/rankings/global/players?limit=200", "/rankings/ES/players?limit=100",
-                 "/rankings/MX/players?limit=100", "/rankings/US/players?limit=100"]:
+    for path in ["/rankings/global/players?limit=200"] + [f"/rankings/{c}/players?limit=100" for c in
+                 ("ES", "MX", "US", "BR", "FR", "DE", "IT", "AR", "CO", "KR", "JP", "TR", "RU", "PL", "GB")]:
         r = get(path)
         for p in (r or {}).get("items", []):
             if p["tag"] not in tags: tags.append(p["tag"])
     print(len(tags), "jugadores")
 
+    HIST = "data/history.json"
+    try:
+        history = json.load(open(HIST))
+    except Exception:
+        history = {}
+    cutoff = (datetime.datetime.utcnow() - datetime.timedelta(days=14)).strftime("%Y%m%d")
+    history = {k: v for k, v in history.items() if k[:8] >= cutoff}
     seen = set()
     per_map = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     per_mode = defaultdict(lambda: defaultdict(lambda: [0, 0]))
@@ -93,20 +100,24 @@ if KEY:
             winner = mine if b["result"] == "victory" else 1 - mine
             mp = (it.get("event") or {}).get("map") or "?"
             mode = MODES.get(b.get("mode"))
-            if mode: map_mode[mp] = mode
+            history[key] = [mp, mode, [[p["brawler"]["id"] for p in t] for t in teams], winner]
+        if i % 50 == 0: print(i, "jugadores leídos,", len(seen), "partidas nuevas")
+        time.sleep(0.05)
+
+    json.dump(history, open(HIST, "w"), separators=(",", ":"))
+    for mp, mode, teams, winner in history.values():
+        if mode: map_mode[mp] = mode
+        if True:
             for ti, t in enumerate(teams):
                 won = 1 if ti == winner else 0
-                for p in t:
-                    bid = p["brawler"]["id"]
+                for bid in t:
                     for d in (per_map[mp][bid], per_mode[mode][bid], overall[bid]):
                         d[0] += 1; d[1] += won
                     for q in teams[1 - ti]:
-                        pr = pairs[f'{bid}:{q["brawler"]["id"]}']
+                        pr = pairs[f'{bid}:{q}']
                         pr[0] += 1; pr[1] += won
-        if i % 50 == 0: print(i, "jugadores leídos,", len(seen), "partidas")
-        time.sleep(0.05)
 
-    n = len(seen)
+    n = len(history)
     print(n, "partidas de competitivo")
     if n >= 200:
         # Tiers a partir del % de victorias ajustado (los que casi no se juegan se acercan al 50%)
