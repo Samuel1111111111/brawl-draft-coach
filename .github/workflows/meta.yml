@@ -23,6 +23,15 @@ jobs:
             code=$(curl -sS -L -A "Mozilla/5.0 (DraftCoach)" -o raw/$ep.json -w '%{http_code}' https://api.brawlify.com/v1/$ep || echo fail)
             echo "$ep -> $code ($(wc -c < raw/$ep.json) bytes)"
           done
+      - name: Probar fuentes
+        run: |
+          mkdir -p raw/probe
+          for u in https://cdn.brawlify.com/brawlers/borderless/16000000.png https://cdn.brawlify.com/brawlers/borders/16000000.png https://api.brawlstars.com/v1/brawlers https://proxy.royaleapi.dev/v1/brawlers https://brawltime.ninja/api/ ; do
+            echo "$u -> $(curl -s -o /dev/null -L -A 'Mozilla/5.0' -w '%{http_code} %{content_type}' $u)"
+          done | tee raw/probe/status.txt
+          git ls-remote https://github.com/Brawlify/CDN 2>&1 | head -3 | tee -a raw/probe/status.txt
+          git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/Brawlify/CDN /tmp/cdn 2>&1 | tail -2 && (cd /tmp/cdn && git ls-tree -r --name-only HEAD | head -400) > raw/probe/cdn_tree.txt || true
+          wc -l raw/probe/cdn_tree.txt || true
       - name: Generar meta.json
         run: |
           if [ -f tools/build_meta.py ]; then python3 tools/build_meta.py; fi
@@ -30,5 +39,5 @@ jobs:
         run: |
           git config user.name "meta-bot"
           git config user.email "meta-bot@users.noreply.github.com"
-          git add raw data
+          git add -f raw data
           git diff --cached --quiet || (git commit -m "Meta actualizado desde Brawlify" && git push)
