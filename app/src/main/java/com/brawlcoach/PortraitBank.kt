@@ -2,7 +2,6 @@ package com.brawlcoach
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
-import android.content.res.AssetManager
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import org.json.JSONArray
