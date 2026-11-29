@@ -91,49 +91,53 @@ object Engine {
         val allies = allyNames.mapNotNull { meta.byName[it] }
         val pool = meta.brawlers.filter { it.name !in taken }
         val strongPool = pool.filter { tier(it) >= 7.5 }
-        val cw = doubleArrayOf(0.5, 1.0, 1.4, 1.8)[slot.coerceIn(0, 3)]
         val sw = doubleArrayOf(1.2, 0.8, 0.5, 0.0)[slot.coerceIn(0, 3)]
 
         return pool.filter { it.name !in notOwned }.map { b ->
             val rs = mutableListOf<Reason>()
-            var s = tier(b)
-            if (b.tier == "S" || b.tier == "A") rs += Reason(1.5, "Tier ${b.tier} en el meta")
-            // Datos reales de competitivo: % de victorias en este mapa (o en este modo)
+            // 1) Meta (tier + datos reales del mapa). Cuando ya hay rivales elegidos pesa mucho menos:
+            //    lo importante pasa a ser el matchup.
+            val mw = if (enemies.isEmpty()) 1.0 else 0.4
+            var m = tier(b)
+            if (b.tier == "S" || b.tier == "A") rs += Reason(1.5 * mw, "Tier ${b.tier} en el meta")
             val real = mapRec?.let { adj(it[b.name]) to "en este mapa" } ?: modeRec?.let { adj(it[b.name]) to "en este modo" }
             if (real?.first != null) {
                 val wr = real.first!!
                 val v = (wr - 0.5) * (if (mapRec != null) 35 else 25)
-                s += v
-                if (abs(v) >= 1) rs += Reason(v, "${pct(wr)} de victorias ${real.second}")
-                // Lo que más eligen los mejores jugadores en este mapa / modo
+                m += v
+                if (abs(v * mw) >= 1) rs += Reason(v * mw, "${pct(wr)} de victorias ${real.second}")
                 val rec = mapRec ?: modeRec!!
                 val total = rec.values.sumOf { it[0] } / 6.0
                 val share = (rec[b.name]?.get(0) ?: 0) / total
                 val pv = minOf(share, 0.4) * 18
-                s += pv
-                if (pv >= 1.5) rs += Reason(pv, "Muy elegido por los mejores ${real.second} (${pct(share)})")
-                s += mapFit(b, mode, open, bush, rs) * 0.5
+                m += pv
+                if (pv * mw >= 1.5) rs += Reason(pv * mw, "Muy elegido por los mejores ${real.second} (${pct(share)})")
+                m += mapFit(b, mode, open, bush, rs) * 0.5
             } else {
-                s += mapFit(b, mode, open, bush, rs) * 1.2
+                m += mapFit(b, mode, open, bush, rs) * 1.2
             }
+            var s = m * mw
 
+            // 2) Matchup contra cada rival: datos reales de enfrentamientos (si hay partidas) + tipo de brawler
             var c = 0.0
             for (e in enemies) {
                 val pr = st?.pairs?.get("${b.name}|${e.name}")
-                val m = if (pr != null && pr[0] >= 12) {
-                    val wr = adj(pr, 16)!!
-                    val v = (wr - 0.5) * 16 * 0.7 + matchup(b, e) * 0.3
-                    if (abs(v) >= 1.5) rs += Reason(v, (if (v > 0) "Gana a ${e.name}" else "Pierde contra ${e.name}") + " (${pct(wr)} en ${pr[0]} partidas)")
+                val h = matchup(b, e)
+                val v = if (pr != null && pr[0] >= 8) {
+                    val wr = adj(pr, 30)!!
+                    val v = (wr - 0.5) * 40 + h * 0.6
+                    if (abs(v) >= 1.5) rs += Reason(v, (if (v > 0) "Gana a ${e.name}" else "Pierde contra ${e.name}") +
+                            " (${pct(pr[1].toDouble() / pr[0])} en ${pr[0]} partidas)")
                     v
                 } else {
-                    val v = matchup(b, e)
+                    val v = h * 1.2
                     if (v >= 1.5) rs += Reason(v, "Gana a ${e.name}")
                     else if (v <= -1.5) rs += Reason(v, "Sufre contra ${e.name}")
                     v
                 }
-                c += m
+                c += v
             }
-            s += c * cw
+            s += c * (if (slot >= 3) 1.2 else 1.0)
 
             if (sw > 0 && enemies.size < 3) {
                 val hard = strongPool.filter { it != b && matchup(b, it) <= -2 }

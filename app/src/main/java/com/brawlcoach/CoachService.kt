@@ -68,6 +68,10 @@ class CoachService : Service(), Overlay.Callbacks {
     private val enemies = arrayOfNulls<Det>(3)
     /** Correcciones hechas en este draft: clave del hueco → nombre (o "" si está vacío). */
     private val overrides = HashMap<String, String>()
+    /** Votos acumulados por hueco (varias capturas seguidas) para no "saltar" entre brawlers. */
+    private val votes = HashMap<String, HashMap<String, Float>>()
+    private var framesRead = 0
+    private var lastReadAt = 0L
     private var yourTurn = false
     private var inDraft = false
     private var lastDraftAt = 0L
@@ -163,13 +167,13 @@ class CoachService : Service(), Overlay.Callbacks {
         if (!bank.ready) { publish(); return }
         val f = analyzer.analyze(bmp)
         lastBitmap = bmp; lastFrame = f
+        framesRead++; lastReadAt = SystemClock.elapsedRealtime()
         val now = SystemClock.elapsedRealtime()
         if (!f.inDraft) {
             if (inDraft && now - lastDraftAt > 3000) { inDraft = false; yourTurn = false; publish() }
             return
         }
-        val newDraft = now - lastDraftAt > 20000 || (mode != null && f.mode != mode) ||
-                (f.map != null && map != null && f.map.name != map!!.name)
+        val newDraft = now - lastDraftAt > 20000 || (mode != null && f.mode != mode)
         if (newDraft) resetDraft()
         inDraft = true; lastDraftAt = now
         mode = f.mode; if (f.map != null) map = f.map; if (f.mapRaw != null) mapRaw = f.mapRaw
@@ -189,16 +193,29 @@ class CoachService : Service(), Overlay.Callbacks {
     private fun applySlot(s: DraftAnalyzer.Slot, arr: Array<Det?>) {
         val key = "${s.kind}:${s.index}"
         val o = overrides[key]
+        if (o != null) {   // corregido por ti: manda lo que dijiste
+            arr[s.index] = if (o == "") null else s.match?.let { Det(key, s.kind, o, 1f, it.alternatives, it.feat, it.crop, true) } ?: arr[s.index]
+            return
+        }
+        // Votación: cada captura suma, lo anterior se va olvidando poco a poco
+        val v = votes.getOrPut(key) { HashMap() }
+        for (k in v.keys.toList()) v[k] = v[k]!! * 0.55f
         val m = s.match
+        if (m == null) v[""] = (v[""] ?: 0f) + 1f
+        else m.ranked.forEachIndexed { i, (n, sc) -> v[n] = (v[n] ?: 0f) + sc * (if (i == 0) 1f else 0.5f) }
+        val best = v.maxByOrNull { it.value }?.key
         arr[s.index] = when {
-            o == "" -> null
-            m == null -> if (o != null) arr[s.index] else null
-            else -> det(key, s.kind, m)
+            best == null || best == "" -> null
+            m == null -> arr[s.index]
+            else -> {
+                val sc = m.ranked.firstOrNull { it.first == best }?.second ?: m.score
+                Det(key, s.kind, best, sc, (m.ranked.map { it.first } - best).take(4), m.feat, m.crop, false)
+            }
         }
     }
 
     private fun resetDraft() {
-        mode = null; map = null; mapRaw = null; bans.fill(null); allies.fill(null); enemies.fill(null); overrides.clear()
+        mode = null; map = null; mapRaw = null; bans.fill(null); allies.fill(null); enemies.fill(null); overrides.clear(); votes.clear()
         metaRepo.reload() // por si se actualizó el meta desde la app
     }
 
@@ -212,8 +229,11 @@ class CoachService : Service(), Overlay.Callbacks {
         val title = if (m == null || !inDraft) "Esperando un draft" else
             "${Modes.NAMES[m]} · " + (map?.name ?: mapRaw?.let { "$it (mapa no reconocido)" } ?: "mapa ?")
         val st = metaRepo.meta.stats
+        val ago = if (lastReadAt == 0L) "—" else "${(SystemClock.elapsedRealtime() - lastReadAt) / 1000}s"
         val status = (if (!bank.ready) bank.progress else "Meta ${metaRepo.meta.version}" +
-                (if (st != null) " · ${st.battles} partidas reales" else "")) + if (yourTurn) " · ¡TE TOCA!" else ""
+                (if (st != null) " · ${st.battles} partidas" else "")) +
+                "\nÚltima lectura hace $ago · ${if (inDraft) "draft detectado" else "sin draft en pantalla"}" +
+                (if (yourTurn) " · ¡TE TOCA!" else "")
         val taken = (bn + en + al).map { it.name }.toSet()
         val counters = if (inDraft) en.map { e -> e.name to Engine.countersFor(metaRepo.meta, e.name, taken, off) } else emptyList()
         val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn, counters)

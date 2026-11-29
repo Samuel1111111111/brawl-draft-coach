@@ -9,7 +9,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Match(val name: String, val score: Float, val alternatives: List<String>, val feat: FloatArray, val crop: Bitmap)
+data class Match(val name: String, val score: Float, val alternatives: List<String>, val feat: FloatArray, val crop: Bitmap,
+                 val ranked: List<Pair<String, Float>> = emptyList())
 
 /**
  * Retratos oficiales de todos los brawlers (descargados del CDN público de Brawlify y guardados en el móvil)
@@ -91,7 +92,8 @@ class PortraitBank(private val dir: File, private val learnedFile: File) {
         }
         if (scores.isEmpty()) return null
         val sorted = scores.entries.sortedByDescending { it.value }
-        return Match(sorted[0].key, sorted[0].value, sorted.drop(1).take(4).map { it.key }, baseFeat, base)
+        return Match(sorted[0].key, sorted[0].value, sorted.drop(1).take(4).map { it.key }, baseFeat, base,
+            sorted.take(6).map { it.key to it.value })
     }
 
     fun learn(name: String, feat: FloatArray) {
