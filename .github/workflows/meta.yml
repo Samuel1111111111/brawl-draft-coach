@@ -1,0 +1,34 @@
+name: Actualizar meta
+
+on:
+  push:
+    branches: [main]
+    paths: ['tools/**', '.github/workflows/meta.yml']
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar datos de Brawlify
+        run: |
+          mkdir -p raw
+          for ep in brawlers maps events gamemodes; do
+            code=$(curl -sS -L -A "Mozilla/5.0 (DraftCoach)" -o raw/$ep.json -w '%{http_code}' https://api.brawlify.com/v1/$ep || echo fail)
+            echo "$ep -> $code ($(wc -c < raw/$ep.json) bytes)"
+          done
+      - name: Generar meta.json
+        run: |
+          if [ -f tools/build_meta.py ]; then python3 tools/build_meta.py; fi
+      - name: Guardar cambios
+        run: |
+          git config user.name "meta-bot"
+          git config user.email "meta-bot@users.noreply.github.com"
+          git add raw data
+          git diff --cached --quiet || (git commit -m "Meta actualizado desde Brawlify" && git push)
