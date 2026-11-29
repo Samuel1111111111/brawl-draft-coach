@@ -34,7 +34,11 @@ def get(path):
                 time.sleep(2 + attempt * 3); continue
             if e.code == 404:
                 return None
-            raise
+            body = e.read().decode("utf-8", "replace")[:300]
+            print(f"ERROR {e.code} en {path}: {body}")
+            if path == "/brawlers":
+                sys.exit(1)
+            return None
         except Exception:
             time.sleep(1)
     return None
