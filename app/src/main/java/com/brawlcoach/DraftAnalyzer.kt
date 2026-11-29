@@ -29,12 +29,13 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
 
     private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
+    // Pantalla de competitivo rediseñada (medida con capturas reales de un móvil 1584x720)
     private val allyBoxes = listOf(
-        floatArrayOf(0.02f, 0.095f, 0.17f, 0.235f),
-        floatArrayOf(0.02f, 0.255f, 0.17f, 0.39f),
-        floatArrayOf(0.02f, 0.41f, 0.17f, 0.545f),
+        floatArrayOf(0.13f, 0.135f, 0.285f, 0.30f),
+        floatArrayOf(0.13f, 0.32f, 0.285f, 0.487f),
+        floatArrayOf(0.13f, 0.51f, 0.285f, 0.675f),
     )
-    private val enemyBoxes = listOf(0.12f, 0.27f, 0.425f).map { cx -> floatArrayOf(cx - 0.062f, 0.615f, cx + 0.062f, 0.74f) }
+    private val enemyBoxes = listOf(0.251f, 0.439f, 0.625f).map { cx -> floatArrayOf(cx - 0.075f, 0.76f, cx + 0.075f, 0.905f) }
     private val tileSize = 0.135f
     /** Dónde empieza el texto del modo en la pantalla de referencia. */
     private val modeTextX = 0.678f
@@ -61,12 +62,12 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         var modeLine: Line? = null; var mode: String? = null
         loop@ for (l in lines) for ((k, m) in Modes.KEYS) if (l.norm.contains(k)) { modeLine = l; mode = m; break@loop }
         val draftUi = lines.any { val n = it.norm
-            n.contains("BUSCAR") || n == "VS" || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") || n.contains("ELEGIDO") }
+            n.contains("BUSCAR") || n == "VS" || n.contains("BLOQUEAR") || n.contains("PRESELECCIONAR") || n.contains("TANQUES") || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") || n.contains("ELEGIDO") }
         if (mode == null || modeLine == null || !draftUi) return Frame(false, lines = lines)
 
         val h = bmp.height
         // Ancla: el texto del modo. Si en tu pantalla está movido, movemos todas las zonas igual.
-        if (prefs.getBoolean("autoAnchor", true)) {
+        if (prefs.getBoolean("autoAnchor", false)) {
             val ax = (modeLine.box.left.toFloat() / h - modeTextX * prefs.getFloat("scale", 1f)).coerceIn(-0.3f, 0.3f)
             val ay = (modeLine.box.top.toFloat() / h - modeTextY).coerceIn(-0.08f, 0.08f)
             autoX = if (autoX.isNaN()) ax else autoX * 0.7f + ax * 0.3f

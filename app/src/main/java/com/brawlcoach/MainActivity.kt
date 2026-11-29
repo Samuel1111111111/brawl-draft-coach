@@ -78,7 +78,7 @@ class MainActivity : Activity() {
         col.addView(p("Si la app no lee bien los huecos de los picks, pulsa \"Diagnóstico\" en la burbuja durante un draft. " +
                 "Se guardan dos imágenes en Imágenes/DraftCoach: la de \"zonas\" muestra en azul y rojo dónde mira. Ajusta aquí hasta que encajen (o mándame la imagen)."))
         col.addView(android.widget.CheckBox(this).apply {
-            text = "Colocar las zonas automáticamente (recomendado)"; isChecked = prefs.getBoolean("autoAnchor", true)
+            text = "Colocar las zonas automáticamente (experimental)"; isChecked = prefs.getBoolean("autoAnchor", false)
             setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("autoAnchor", c).apply() }
         })
         col.addView(p("Ajuste fino (normalmente no hace falta tocarlo):"))
