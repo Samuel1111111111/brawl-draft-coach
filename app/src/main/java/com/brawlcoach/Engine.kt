@@ -91,7 +91,7 @@ object Engine {
         val allies = allyNames.mapNotNull { meta.byName[it] }
         val pool = meta.brawlers.filter { it.name !in taken }
         val strongPool = pool.filter { tier(it) >= 7.5 }
-        val cw = doubleArrayOf(0.3, 0.8, 1.1, 1.5)[slot.coerceIn(0, 3)]
+        val cw = doubleArrayOf(0.5, 1.0, 1.4, 1.8)[slot.coerceIn(0, 3)]
         val sw = doubleArrayOf(1.2, 0.8, 0.5, 0.0)[slot.coerceIn(0, 3)]
 
         return pool.filter { it.name !in notOwned }.map { b ->
@@ -156,5 +156,19 @@ object Engine {
 
             Rec(b.name, b.cls, b.tier, s, rs.sortedByDescending { abs(it.v) })
         }.sortedByDescending { it.score }
+    }
+
+    /** Los mejores brawlers disponibles contra [enemyName]: datos reales si hay partidas suficientes, si no por clase. */
+    fun countersFor(meta: Meta, enemyName: String, excluded: Set<String>, notOwned: Set<String>, n: Int = 3): List<Pair<String, String>> {
+        val e = meta.byName[enemyName] ?: return emptyList()
+        val st = meta.stats
+        return meta.brawlers.filter { it.name != enemyName && it.name !in excluded && it.name !in notOwned }.map { b ->
+            val pr = st?.pairs?.get("${b.name}|${e.name}")
+            val h = matchup(b, e)
+            if (pr != null && pr[0] >= 12) {
+                val wr = (pr[1] + 20.0) / (pr[0] + 40)
+                Triple(b.name, (wr - 0.5) * 10 + h * 0.15 + tier(b) * 0.05, pct(pr[1].toDouble() / pr[0]))
+            } else Triple(b.name, h * 0.35 + tier(b) * 0.05, "")
+        }.sortedByDescending { it.second }.take(n).map { it.first to it.third }
     }
 }

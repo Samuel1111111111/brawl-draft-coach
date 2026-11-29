@@ -31,7 +31,9 @@ class Det(val key: String, val kind: String, val name: String, val score: Float,
 data class UiState(
     val inDraft: Boolean, val title: String, val status: String,
     val bans: List<Det>, val enemies: List<Det>, val allies: List<Det>,
-    val recs: List<Rec>, val yourTurn: Boolean
+    val recs: List<Rec>, val yourTurn: Boolean,
+    /** Para cada rival: sus mejores counters disponibles (nombre, % de victorias o ""). */
+    val counters: List<Pair<String, List<Pair<String, String>>>> = emptyList()
 )
 
 /**
@@ -191,6 +193,15 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
             content.addView(text("${Engine.CLASSES[r.cls]} · tier ${r.tier}", 11f, cMuted))
             r.reasons.take(3).forEach { rs -> content.addView(text((if (rs.v > 0) "▲ " else "▼ ") + rs.text, 12f, if (rs.v > 0) cGood else cBad)) }
             content.addView(gap(8))
+        }
+
+        if (ui.counters.isNotEmpty()) {
+            content.addView(text("Counters de cada rival", 14f, cAccent, true))
+            ui.counters.forEach { (enemy, list) ->
+                val txt = list.joinToString(", ") { (n, p) -> if (p.isNotEmpty()) "$n ($p)" else n }
+                content.addView(text("Contra $enemy: ${if (txt.isEmpty()) "—" else txt}", 12f, cFg).apply { setPadding(0, dp(2), 0, dp(2)) })
+            }
+            content.addView(text("% = victorias reales en ese enfrentamiento", 10f, cMuted))
         }
     }
 

@@ -36,7 +36,12 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         floatArrayOf(0.13f, 0.51f, 0.285f, 0.675f),
     )
     private val enemyBoxes = listOf(0.251f, 0.439f, 0.625f).map { cx -> floatArrayOf(cx - 0.075f, 0.76f, cx + 0.075f, 0.905f) }
-    private val tileSize = 0.135f
+    /** Baneos: pin pequeño a la derecha de cada fila de tu equipo y debajo de cada hueco rival. */
+    private val banBoxes = listOf(
+        floatArrayOf(0.688f, 0.135f, 0.778f, 0.23f),
+        floatArrayOf(0.678f, 0.33f, 0.768f, 0.425f),
+        floatArrayOf(0.667f, 0.52f, 0.757f, 0.615f),
+    ) + listOf(0.253f, 0.438f, 0.625f).map { cx -> floatArrayOf(cx - 0.045f, 0.875f, cx + 0.045f, 0.965f) }
     /** Dónde empieza el texto del modo en la pantalla de referencia. */
     private val modeTextX = 0.678f
     private val modeTextY = 0.018f
@@ -51,6 +56,13 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         val oy = (prefs.getFloat("offsetY", 0f) + (if (autoY.isNaN()) 0f else autoY)) * h
         fun r(b: FloatArray) = Rect((ox + b[0] * s).toInt(), (oy + b[1] * s).toInt(), (ox + b[2] * s).toInt(), (oy + b[3] * s).toInt())
         return allyBoxes.map(::r) to enemyBoxes.map(::r)
+    }
+
+    fun banRegions(h: Int): List<Rect> {
+        val s = prefs.getFloat("scale", 1f) * h
+        val ox = (prefs.getFloat("offsetX", 0f) + (if (autoX.isNaN()) 0f else autoX)) * h
+        val oy = (prefs.getFloat("offsetY", 0f) + (if (autoY.isNaN()) 0f else autoY)) * h
+        return banBoxes.map { b -> Rect((ox + b[0] * s).toInt(), (oy + b[1] * s).toInt(), (ox + b[2] * s).toInt(), (oy + b[3] * s).toInt()) }
     }
 
     fun analyze(bmp: Bitmap): Frame {
@@ -97,12 +109,14 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         val allies = aR.mapIndexed { i, r -> slot(bmp, "aliado", i, r, emptyIfBlue = true) }
         val enemies = eR.mapIndexed { i, r -> slot(bmp, "rival", i, r, emptyIfBlue = false) }
 
-        // Baneos: casillas de la cuadrícula con el texto "BLOQUEADO"
-        val tile = (tileSize * prefs.getFloat("scale", 1f) * h).toInt()
-        val bans = lines.filter { it.norm.contains("BLOQUE") }.mapIndexedNotNull { i, l ->
-            val cx = l.box.centerX(); val bottom = l.box.bottom + (0.01f * h).toInt()
-            val r = Rect(cx - tile / 2, bottom - tile, cx + tile / 2, bottom)
-            bank.match(bmp, r)?.takeIf { it.score >= 0.45f }?.let { Slot("baneo", i, r, it) }
+        val bans = banRegions(h).mapIndexed { i, r ->
+            val c = PortraitBank.crop(bmp, r)
+            val m = if (c == null) null else {
+                val (blue, red) = Features.colorShare(c)
+                val empty = if (i < 3) blue >= 0.55f else red >= 0.55f
+                if (empty) null else bank.match(bmp, r, pin = true)?.takeIf { it.score >= 0.5f }
+            }
+            Slot("baneo", i, r, m)
         }
         return Frame(true, mode, bestMap, mapRaw, yourTurn, allies, enemies, bans, lines)
     }

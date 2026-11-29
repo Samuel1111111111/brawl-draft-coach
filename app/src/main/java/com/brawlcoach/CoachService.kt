@@ -63,7 +63,7 @@ class CoachService : Service(), Overlay.Callbacks {
     private var mode: String? = null
     private var map: MapInfo? = null
     private var mapRaw: String? = null
-    private val bans = LinkedHashMap<String, Det>()
+    private val bans = arrayOfNulls<Det>(6)
     private val allies = arrayOfNulls<Det>(3)
     private val enemies = arrayOfNulls<Det>(3)
     /** Correcciones hechas en este draft: clave del hueco → nombre (o "" si está vacío). */
@@ -176,14 +176,7 @@ class CoachService : Service(), Overlay.Callbacks {
         yourTurn = f.yourTurn
         f.allies.forEach { applySlot(it, allies) }
         f.enemies.forEach { applySlot(it, enemies) }
-        for (s in f.bans) {
-            val m = s.match ?: continue
-            if (bans.values.any { it.name == m.name }) continue
-            // Si ya hay un baneo casi idéntico (misma casilla), no lo dupliques
-            if (bans.values.any { Features.dot(it.feat, m.feat) > 0.97f }) continue
-            val key = "baneo:${m.name}"
-            bans[key] = det(key, "baneo", m)
-        }
+        f.bans.forEach { applySlot(it, bans) }
         publish()
     }
 
@@ -205,13 +198,13 @@ class CoachService : Service(), Overlay.Callbacks {
     }
 
     private fun resetDraft() {
-        mode = null; map = null; mapRaw = null; bans.clear(); allies.fill(null); enemies.fill(null); overrides.clear()
+        mode = null; map = null; mapRaw = null; bans.fill(null); allies.fill(null); enemies.fill(null); overrides.clear()
         metaRepo.reload() // por si se actualizó el meta desde la app
     }
 
     private fun publish() {
         val m = mode
-        val en = enemies.filterNotNull(); val al = allies.filterNotNull(); val bn = bans.values.toList()
+        val en = enemies.filterNotNull(); val al = allies.filterNotNull(); val bn = bans.filterNotNull().distinctBy { it.name }
         val slot = when (en.size + al.size) { 0 -> 0; 1, 2 -> 1; 3, 4 -> 2; else -> 3 }
         val fav = csv("favorites"); val off = csv("notOwned")
         val recs = if (m != null && inDraft) Engine.recommend(metaRepo.meta, m, map?.open ?: 1, map?.bush ?: 1,
@@ -221,7 +214,9 @@ class CoachService : Service(), Overlay.Callbacks {
         val st = metaRepo.meta.stats
         val status = (if (!bank.ready) bank.progress else "Meta ${metaRepo.meta.version}" +
                 (if (st != null) " · ${st.battles} partidas reales" else "")) + if (yourTurn) " · ¡TE TOCA!" else ""
-        val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn)
+        val taken = (bn + en + al).map { it.name }.toSet()
+        val counters = if (inDraft) en.map { e -> e.name to Engine.countersFor(metaRepo.meta, e.name, taken, off) } else emptyList()
+        val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn, counters)
         main.post { overlay?.render(ui) }
     }
 
@@ -238,16 +233,11 @@ class CoachService : Service(), Overlay.Callbacks {
     // ---------- Callbacks de la burbuja (hilo principal) ----------
     override fun onCorrect(d: Det, name: String?) {
         bg.post {
-            if (d.kind == "baneo") {
-                bans.remove(d.key)
-                if (name != null) { bans["baneo:$name"] = Det("baneo:$name", d.kind, name, 1f, d.alternatives, d.feat, d.crop, true); bank.learn(name, d.feat) }
-            } else {
-                overrides[d.key] = name ?: ""
-                if (name != null) bank.learn(name, d.feat)
-                val arr = if (d.kind == "aliado") allies else enemies
-                val idx = d.key.substringAfter(":").toIntOrNull() ?: return@post
-                arr[idx] = if (name == null) null else Det(d.key, d.kind, name, 1f, d.alternatives, d.feat, d.crop, true)
-            }
+            overrides[d.key] = name ?: ""
+            if (name != null) bank.learn(name, d.feat)
+            val arr = when (d.kind) { "aliado" -> allies; "rival" -> enemies; else -> bans }
+            val idx = d.key.substringAfter(":").toIntOrNull() ?: return@post
+            arr[idx] = if (name == null) null else Det(d.key, d.kind, name, 1f, d.alternatives, d.feat, d.crop, true)
             publish()
         }
     }
@@ -272,7 +262,7 @@ class CoachService : Service(), Overlay.Callbacks {
         val (aR, eR) = analyzer.regions(out.height)
         aR.forEach { c.drawRect(it, paint(Color.CYAN, 3f)) }
         eR.forEach { c.drawRect(it, paint(Color.RED, 3f)) }
-        lastFrame?.bans?.forEach { c.drawRect(it.rect, paint(Color.YELLOW, 3f)) }
+        analyzer.banRegions(out.height).forEach { c.drawRect(it, paint(Color.MAGENTA, 2f)) }
         lastFrame?.let { fr -> (fr.allies + fr.enemies + fr.bans).forEach { sl ->
             c.drawText(sl.match?.let { "${it.name} ${(it.score * 100).toInt()}%" } ?: "vacío", sl.rect.left.toFloat(), sl.rect.bottom + 14f,
                 Paint().apply { color = Color.WHITE; textSize = 14f; setShadowLayer(2f, 1f, 1f, Color.BLACK) }) } }
