@@ -55,6 +55,9 @@ if KEY:
     for it in items:
         b = brawlers.setdefault(it["id"], {"id": it["id"], "cls": "D", "r": 2, "tier": "C", "tags": [], "pending": True})
         b["name"] = pretty(it["name"])
+    official = {it["id"] for it in items}
+    for bid in [b for b in brawlers if b not in official]:
+        del brawlers[bid]
     print(len(items), "brawlers oficiales")
 
     known = {m["en"] for m in maps}

@@ -13,15 +13,31 @@ object Features {
     private const val N = 12
     private const val HIST_W = 1.0f
 
-    fun of(src: Bitmap): FloatArray {
-        val s = Bitmap.createScaledBitmap(src, N, N, true)
-        val px = IntArray(N * N); s.getPixels(px, 0, N, 0, 0, N, N)
-        val rgb = FloatArray(N * N * 3); val gray = FloatArray(N * N)
-        for (i in px.indices) {
-            val c = px[i]
-            val r = ((c shr 16) and 255) / 255f; val g = ((c shr 8) and 255) / 255f; val b = (c and 255) / 255f
-            rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b; gray[i] = (r + g + b) / 3f
+    /**
+     * Reduce la imagen a n x n promediando TODOS los píxeles de cada celda.
+     * (createScaledBitmap solo mira 4 píxeles por celda y al reducir mucho da huellas ruidosas:
+     * en pruebas con los 112 brawlers bajaba del 95 % al 87 % de aciertos.)
+     */
+    private fun boxScale(src: Bitmap, n: Int): FloatArray {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h); src.getPixels(px, 0, w, 0, 0, w, h)
+        val sum = FloatArray(n * n * 3); val cnt = IntArray(n * n)
+        for (y in 0 until h) {
+            val by = (y * n / h).coerceAtMost(n - 1)
+            for (x in 0 until w) {
+                val bx = (x * n / w).coerceAtMost(n - 1)
+                val c = px[y * w + x]; val k = by * n + bx
+                sum[k * 3] += ((c shr 16) and 255).toFloat(); sum[k * 3 + 1] += ((c shr 8) and 255).toFloat(); sum[k * 3 + 2] += (c and 255).toFloat()
+                cnt[k]++
+            }
         }
+        for (k in 0 until n * n) { val d = cnt[k].coerceAtLeast(1) * 255f; sum[k * 3] /= d; sum[k * 3 + 1] /= d; sum[k * 3 + 2] /= d }
+        return sum
+    }
+
+    fun of(src: Bitmap): FloatArray {
+        val rgb = boxScale(src, N); val gray = FloatArray(N * N)
+        for (i in 0 until N * N) gray[i] = (rgb[i * 3] + rgb[i * 3 + 1] + rgb[i * 3 + 2]) / 3f
         val mean = rgb.average().toFloat()
         val v = FloatArray(N * N * 5)
         for (i in rgb.indices) v[i] = rgb[i] - mean
@@ -39,11 +55,10 @@ object Features {
     }
 
     private fun hueHist(src: Bitmap): FloatArray {
-        val s = Bitmap.createScaledBitmap(src, 32, 32, true)
-        val px = IntArray(32 * 32); s.getPixels(px, 0, 32, 0, 0, 32, 32)
+        val small = boxScale(src, 32)
         val bins = FloatArray(18); val hsv = FloatArray(3)
-        for (c in px) {
-            Color.RGBToHSV((c shr 16) and 255, (c shr 8) and 255, c and 255, hsv)
+        for (i in 0 until 32 * 32) {
+            Color.RGBToHSV((small[i * 3] * 255).toInt(), (small[i * 3 + 1] * 255).toInt(), (small[i * 3 + 2] * 255).toInt(), hsv)
             if (hsv[1] * 255f > 60f) bins[(hsv[0] / 360f * 18f).toInt().coerceIn(0, 17)] += 1f
         }
         for (i in bins.indices) bins[i] = sqrt(bins[i])
