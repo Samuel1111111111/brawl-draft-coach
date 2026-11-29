@@ -1,0 +1,8 @@
+https://cdn.brawlify.com/brawlers/borderless/16000000.png -> 200 image/png
+https://cdn.brawlify.com/brawlers/borders/16000000.png -> 200 image/png
+https://api.brawlstars.com/v1/brawlers -> 403 application/json
+https://proxy.royaleapi.dev/v1/brawlers -> 403 application/json
+https://brawltime.ninja/api/ -> 403 text/html; charset=UTF-8
+ef61da673c99f75d7ad667cbb2ac3b1482762529	HEAD
+d73eedabe9a186ec9f7a485875f00dd1bc2c239e	refs/heads/claude/eager-feynman-lwv23z
+ef61da673c99f75d7ad667cbb2ac3b1482762529	refs/heads/master
