@@ -120,13 +120,22 @@ if KEY:
     n = len(history)
     print(n, "partidas de competitivo")
     if n >= 200:
-        # Tiers a partir del % de victorias ajustado (los que casi no se juegan se acercan al 50%)
-        adj = {bid: (w + 10) / (g + 20) for bid, (g, w) in overall.items() if g >= 15}
-        ranked_ids = sorted(adj, key=lambda x: -adj[x])
+        # Tiers: sobre todo lo que más eligen los mejores jugadores (pick rate) y, en menor medida,
+        # el % de victorias con un ajuste fuerte hacia el 50 % cuando hay pocas partidas.
+        import statistics as stt
+        pick = {bid: g / n for bid, (g, w) in overall.items()}
+        wr = {bid: (w + 25) / (g + 50) for bid, (g, w) in overall.items()}
+        def z(d):
+            vals = list(d.values()); mu = stt.mean(vals); sd = stt.pstdev(vals) or 1
+            return {k: (v - mu) / sd for k, v in d.items()}
+        zp, zw = z(pick), z(wr)
+        score = {bid: 0.65 * zp[bid] + 0.35 * zw[bid] for bid in overall}
+        ranked_ids = sorted(score, key=lambda x: -score[x])
         for k, bid in enumerate(ranked_ids):
             q = k / max(1, len(ranked_ids) - 1)
             if bid in brawlers:
-                brawlers[bid]["tier"] = "S" if q < 0.08 else "A" if q < 0.28 else "B" if q < 0.62 else "C" if q < 0.9 else "D"
+                brawlers[bid]["tier"] = "S" if q < 0.08 else "A" if q < 0.25 else "B" if q < 0.55 else "C" if q < 0.85 else "D"
+        print("Tier S:", [brawlers[b]["name"] for b in ranked_ids[:9] if b in brawlers])
         stats = {
             "battles": n,
             "maps": {mp: {"mode": map_mode.get(mp), "b": {str(k): v for k, v in d.items()}} for mp, d in per_map.items()},

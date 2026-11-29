@@ -74,7 +74,7 @@ object Engine {
      * @param owned si no es null, solo se recomiendan estos brawlers
      */
     /** % de victorias ajustado: con pocas partidas se acerca al 50 %. */
-    private fun adj(r: IntArray?, prior: Int = 12): Double? =
+    private fun adj(r: IntArray?, prior: Int = 40): Double? =
         r?.let { (it[1] + prior / 2.0) / (it[0] + prior) }
 
     private fun pct(x: Double) = "${(x * 100).toInt()}%"
@@ -102,9 +102,16 @@ object Engine {
             val real = mapRec?.let { adj(it[b.name]) to "en este mapa" } ?: modeRec?.let { adj(it[b.name]) to "en este modo" }
             if (real?.first != null) {
                 val wr = real.first!!
-                val v = (wr - 0.5) * (if (mapRec != null) 45 else 30)
+                val v = (wr - 0.5) * (if (mapRec != null) 35 else 25)
                 s += v
                 if (abs(v) >= 1) rs += Reason(v, "${pct(wr)} de victorias ${real.second}")
+                // Lo que más eligen los mejores jugadores en este mapa / modo
+                val rec = mapRec ?: modeRec!!
+                val total = rec.values.sumOf { it[0] } / 6.0
+                val share = (rec[b.name]?.get(0) ?: 0) / total
+                val pv = minOf(share, 0.4) * 18
+                s += pv
+                if (pv >= 1.5) rs += Reason(pv, "Muy elegido por los mejores ${real.second} (${pct(share)})")
                 s += mapFit(b, mode, open, bush, rs) * 0.5
             } else {
                 s += mapFit(b, mode, open, bush, rs) * 1.2
