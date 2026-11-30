@@ -28,6 +28,8 @@ jobs:
           else
             echo "Sin SIGNING_SEED: se firma con una clave temporal (habrá que desinstalar para actualizar)"
           fi
+      - name: Meta más reciente dentro de la app
+        run: cp data/meta.json app/src/main/assets/meta.json
       - name: Compilar
         env:
           KEYSTORE_PASSWORD: draftcoach

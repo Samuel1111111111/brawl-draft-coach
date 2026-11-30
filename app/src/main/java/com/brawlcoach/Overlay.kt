@@ -3,6 +3,8 @@ package com.brawlcoach
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.File
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -165,6 +167,20 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
 
     private fun gap(h: Int) = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }
 
+    private val picCache = HashMap<String, Bitmap?>()
+    /** Retrato oficial (ya descargado por la app) de un brawler por su nombre. */
+    private fun portrait(name: String, size: Int): View {
+        val bmp = picCache.getOrPut(name) {
+            metaRepo.meta.byName[name]?.id?.let { id -> File(ctx.filesDir, "portraits/$id.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) } }
+        }
+        return ImageView(ctx).apply {
+            if (bmp != null) setImageBitmap(bmp)
+            background = round(0xFF232A55.toInt(), 10); clipToOutline = true
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginEnd = dp(8) }
+        }
+    }
+
     /** Fila "Rivales: [Surge] [Mr. P]" con cada brawler pulsable para corregirlo. */
     private fun detRow(label: String, color: Int, list: List<Det>): View {
         val inner = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -200,17 +216,32 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
 
         if (ui.recs.isEmpty()) content.addView(text("Abre un draft de competitivo y aquí verás los mejores picks.", color = cMuted))
         ui.recs.forEachIndexed { i, r ->
-            content.addView(text("${i + 1}. ${r.name}", if (i == 0) 19f else 16f, if (i == 0) cAccent else cFg, true))
-            content.addView(text("${Engine.CLASSES[r.cls]} · tier ${r.tier}", 11f, cMuted))
-            r.reasons.take(3).forEach { rs -> content.addView(text((if (rs.v > 0) "▲ " else "▼ ") + rs.text, 12f, if (rs.v > 0) cGood else cBad)) }
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(text("${i + 1}. ${r.name}", if (i == 0) 19f else 16f, if (i == 0) cAccent else cFg, true))
+                addView(text("${Engine.CLASSES[r.cls]} · tier ${r.tier}", 11f, cMuted))
+                r.reasons.take(3).forEach { rs -> addView(text((if (rs.v > 0) "▲ " else "▼ ") + rs.text, 12f, if (rs.v > 0) cGood else cBad)) }
+            }
+            content.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
+                if (i == 0) { background = round(0x33FFC72C, 12); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+                addView(portrait(r.name, if (i == 0) 56 else 44)); addView(col)
+            })
             content.addView(gap(8))
         }
 
         if (ui.counters.isNotEmpty()) {
             content.addView(text("Counters de cada rival", 14f, cAccent, true))
             ui.counters.forEach { (enemy, list) ->
-                val txt = list.joinToString(", ") { (n, p) -> if (p.isNotEmpty()) "$n ($p)" else n }
-                content.addView(text("Contra $enemy: ${if (txt.isEmpty()) "—" else txt}", 12f, cFg).apply { setPadding(0, dp(2), 0, dp(2)) })
+                content.addView(text("Contra $enemy", 12f, cBad, true).apply { setPadding(0, dp(6), 0, dp(2)) })
+                val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                if (list.isEmpty()) r.addView(text("—", 12f, cMuted))
+                list.forEach { (n, p) ->
+                    r.addView(portrait(n, 30).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4) })
+                    r.addView(text(if (p.isNotEmpty()) "$n $p" else n, 12f).apply { setPadding(0, 0, dp(10), 0) })
+                }
+                content.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(r) })
             }
             content.addView(text("% = victorias reales en ese enfrentamiento", 10f, cMuted))
         }
