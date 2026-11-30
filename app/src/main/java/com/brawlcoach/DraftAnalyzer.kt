@@ -74,7 +74,9 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
         var modeLine: Line? = null; var mode: String? = null
         loop@ for (l in lines) for ((k, m) in Modes.KEYS) if (l.norm.contains(k)) { modeLine = l; mode = m; break@loop }
         val draftUi = lines.any { val n = it.norm
-            n.contains("BUSCAR") || n == "VS" || n.contains("BLOQUEAR") || n.contains("PRESELECCIONAR") || n.contains("TANQUES") || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") || n.contains("ELEGIDO") }
+            n.contains("BUSCAR") || n == "VS" || n.contains("BLOQUEAR") || n.contains("PRESELECCIONAR") || n.contains("TANQUES") ||
+            n.contains("SEARCH") || n.contains("YOUR TURN") || n.contains("TURN TO") || n.contains("PICK") || n.contains("NEXT") ||
+            n.contains("BAN") || n.contains("TANKS") || n.contains("PRESELECT") || n.contains("ELEGIR") || n.contains("SIGUIENTE") || n.contains("BLOQUE") || n.contains("ELEGIDO") }
         if (mode == null || modeLine == null || !draftUi) return Frame(false, lines = lines)
 
         val h = bmp.height
@@ -109,7 +111,7 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
             if (alias.isNotEmpty()) bestMap = meta.maps.firstOrNull { it.en == alias && it.mode == mode } ?: meta.maps.firstOrNull { it.en == alias }
         }
 
-        val yourTurn = lines.any { it.norm.contains("TE TOCA") }
+        val yourTurn = lines.any { it.norm.contains("TE TOCA") || it.norm.contains("YOUR TURN") }
 
         val (aR, eR) = regions(h)
         val allies = aR.mapIndexed { i, r -> slot(bmp, "aliado", i, r, emptyIfBlue = true) }

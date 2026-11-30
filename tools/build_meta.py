@@ -60,13 +60,15 @@ if KEY:
         del brawlers[bid]
     print(len(items), "brawlers oficiales")
 
-    known = {m["en"] for m in maps}
+    try:
+        map_ids = json.load(open("data/map_ids.json"))
+    except Exception:
+        map_ids = {}
+    rotation = []
     for ev in get("/events/rotation") or []:
         e = ev.get("event", {})
-        mode = MODES.get(e.get("mode"))
-        if mode and e.get("map") and e["map"] not in known:
-            maps.append({"mode": mode, "name": e["map"], "en": e["map"], "open": 1, "bush": 1})
-            known.add(e["map"])
+        if e.get("map") and e.get("id"): map_ids[e["map"]] = e["id"]
+        if e.get("map"): rotation.append({"map": e["map"], "mode": MODES.get(e.get("mode"), e.get("mode"))})
 
     tags = []
     for path in ["/rankings/global/players?limit=200"] + [f"/rankings/{c}/players?limit=100" for c in
@@ -101,13 +103,16 @@ if KEY:
             seen.add(key)
             mine = 0 if any(p["tag"] == tag for p in teams[0]) else 1
             winner = mine if b["result"] == "victory" else 1 - mine
-            mp = (it.get("event") or {}).get("map") or "?"
+            ev = it.get("event") or {}
+            mp = ev.get("map") or "?"
+            if ev.get("id") and mp != "?": map_ids[mp] = ev["id"]
             mode = MODES.get(b.get("mode"))
             history[key] = [mp, mode, [[p["brawler"]["id"] for p in t] for t in teams], winner]
         if i % 50 == 0: print(i, "jugadores leídos,", len(seen), "partidas nuevas")
         time.sleep(0.05)
 
     json.dump(history, open(HIST, "w"), separators=(",", ":"))
+    json.dump(map_ids, open("data/map_ids.json", "w"), ensure_ascii=False, indent=0)
     for mp, mode, teams, winner in history.values():
         if mode: map_mode[mp] = mode
         if True:
@@ -145,6 +150,18 @@ if KEY:
             "modes": {md: {str(k): v for k, v in d.items()} for md, d in per_mode.items() if md},
             "pairs": {k: v for k, v in pairs.items() if v[0] >= 8},
         }
+
+if stats:
+    known = {m["en"] for m in maps}
+    for mp, d in stats["maps"].items():
+        if mp != "?" and d.get("mode") and mp not in known:
+            maps.append({"mode": d["mode"], "name": mp, "en": mp, "open": 1, "bush": 1})
+            known.add(mp)
+    for m in maps:
+        if m["en"] in map_ids: m["id"] = map_ids[m["en"]]
+        if m["en"] in stats["maps"]:
+            m["games"] = sum(v[0] for v in stats["maps"][m["en"]]["b"].values()) // 6
+    stats["rotation"] = rotation
 
 out = {
     "version": datetime.date.today().isoformat() + (" (datos reales)" if stats else ""),
