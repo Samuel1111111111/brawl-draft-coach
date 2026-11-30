@@ -51,6 +51,13 @@ class MainActivity : Activity() {
         col.addView(p("Al iniciar, Android te pedirá permiso para capturar la pantalla: elige \"Pantalla completa\" (o la app Brawl Stars). " +
                 "Luego abre el juego. Reconoce a los brawlers solo; si alguno sale mal, tócalo en el panel de la burbuja para corregirlo."))
 
+        col.addView(h("Versión de la app"))
+        col.addView(p("Tienes la versión ${packageManager.getPackageInfo(packageName, 0).versionName}."))
+        col.addView(btn("Descargar la última versión") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Samuel1111111111/brawl-draft-coach/releases/download/latest/DraftCoach.apk")))
+        })
+        col.addView(p("Se instala encima de la que tienes, sin desinstalar ni perder tus correcciones."))
+
         col.addView(h("Meta"))
         metaInfo = p(""); col.addView(metaInfo)
         val url = EditText(this).apply { setText(prefs.getString("metaUrl", CoachService.DEFAULT_META_URL)); textSize = 12f }

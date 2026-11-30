@@ -18,14 +18,19 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v3
-      - name: Clave de firma (para poder actualizar la app sin desinstalar)
+      - name: Clave de firma (siempre la misma, sale de la frase secreta SIGNING_SEED)
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          SIGNING_SEED: ${{ secrets.SIGNING_SEED }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/coach.jks; fi
+          if [ -n "$SIGNING_SEED" ]; then
+            python3 -m pip install --quiet --user --break-system-packages cryptography || python3 -m pip install --quiet --user cryptography
+            python3 tools/make_keystore.py app/coach.p12 draftcoach
+          else
+            echo "Sin SIGNING_SEED: se firma con una clave temporal (habrá que desinstalar para actualizar)"
+          fi
       - name: Compilar
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: draftcoach
         run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon --stacktrace
       - run: cp app/build/outputs/apk/release/app-release.apk DraftCoach.apk
       - uses: softprops/action-gh-release@v2

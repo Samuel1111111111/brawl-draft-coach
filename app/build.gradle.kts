@@ -4,7 +4,7 @@ plugins {
 }
 
 val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-val keystore = file("coach.jks")
+val keystore = file("coach.p12")
 
 android {
     namespace = "com.brawlcoach"
@@ -22,6 +22,7 @@ android {
         create("release") {
             if (keystore.exists()) {
                 storeFile = keystore
+                storeType = "pkcs12"
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = "coach"
                 keyPassword = System.getenv("KEYSTORE_PASSWORD")
