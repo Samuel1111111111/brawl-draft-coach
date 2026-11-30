@@ -236,7 +236,11 @@ class CoachService : Service(), Overlay.Callbacks {
                 (if (yourTurn) " · ¡TE TOCA!" else "")
         val taken = (bn + en + al).map { it.name }.toSet()
         val counters = if (inDraft) en.map { e -> e.name to Engine.countersFor(metaRepo.meta, e.name, taken, off) } else emptyList()
-        val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn, counters)
+        val unknownMap = if (inDraft && map == null) mapRaw else null
+        val options = if (unknownMap != null && m != null) metaRepo.meta.maps.filter { it.mode == m }
+            .map { (if (it.name != it.en) "${it.name} (${it.en})" else it.en) to it.en } else emptyList()
+        val ui = UiState(inDraft, title, status, bn, en, al, recs, yourTurn, counters,
+            bans.take(3).filterNotNull(), bans.drop(3).filterNotNull(), unknownMap, options)
         main.post { overlay?.render(ui) }
     }
 
@@ -258,6 +262,16 @@ class CoachService : Service(), Overlay.Callbacks {
             val arr = when (d.kind) { "aliado" -> allies; "rival" -> enemies; else -> bans }
             val idx = d.key.substringAfter(":").toIntOrNull() ?: return@post
             arr[idx] = if (name == null) null else Det(d.key, d.kind, name, 1f, d.alternatives, d.feat, d.crop, true)
+            publish()
+        }
+    }
+
+    override fun onMapChosen(raw: String, en: String) {
+        bg.post {
+            val o = runCatching { org.json.JSONObject(prefs.getString("mapAliases", "{}")!!) }.getOrDefault(org.json.JSONObject())
+            o.put(DraftAnalyzer.norm(raw), en)
+            prefs.edit().putString("mapAliases", o.toString()).apply()
+            map = metaRepo.meta.maps.firstOrNull { it.en == en && it.mode == mode } ?: metaRepo.meta.maps.firstOrNull { it.en == en }
             publish()
         }
     }

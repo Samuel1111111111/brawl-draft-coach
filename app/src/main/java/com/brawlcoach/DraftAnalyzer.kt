@@ -103,6 +103,12 @@ class DraftAnalyzer(private val prefs: SharedPreferences, private val metaRepo: 
                 it.box.left < ml.box.right && it.box.right > ml.box.left }
             .minByOrNull { it.box.top }?.raw
 
+        // Mapas que el usuario ya nos dijo cuáles eran
+        if (bestMap == null && mapRaw != null) {
+            val alias = runCatching { org.json.JSONObject(prefs.getString("mapAliases", "{}")!!).optString(norm(mapRaw), "") }.getOrDefault("")
+            if (alias.isNotEmpty()) bestMap = meta.maps.firstOrNull { it.en == alias && it.mode == mode } ?: meta.maps.firstOrNull { it.en == alias }
+        }
+
         val yourTurn = lines.any { it.norm.contains("TE TOCA") }
 
         val (aR, eR) = regions(h)

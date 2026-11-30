@@ -33,7 +33,11 @@ data class UiState(
     val bans: List<Det>, val enemies: List<Det>, val allies: List<Det>,
     val recs: List<Rec>, val yourTurn: Boolean,
     /** Para cada rival: sus mejores counters disponibles (nombre, % de victorias o ""). */
-    val counters: List<Pair<String, List<Pair<String, String>>>> = emptyList()
+    val counters: List<Pair<String, List<Pair<String, String>>>> = emptyList(),
+    /** Baneos de cada equipo por separado (los 3 tuyos y los 3 rivales, sin juntar repetidos). */
+    val bansOurs: List<Det> = emptyList(), val bansTheirs: List<Det> = emptyList(),
+    /** Mapa leído pero no reconocido: texto leído y mapas posibles de ese modo (etiqueta, nombre inglés). */
+    val unknownMap: String? = null, val mapOptions: List<Pair<String, String>> = emptyList()
 )
 
 /**
@@ -46,6 +50,7 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
         fun onDiag()
         fun onStop()
         fun onResetDraft()
+        fun onMapChosen(raw: String, en: String)
     }
 
     private val wm = ctx.getSystemService(WindowManager::class.java)
@@ -180,7 +185,13 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
         content.addView(row(smallBtn("Diagnóstico") { cb.onDiag() }, smallBtn("Nuevo draft") { cb.onResetDraft() },
             smallBtn("Cerrar") { closePanel() }, smallBtn("Detener") { cb.onStop() }))
         content.addView(gap(6))
-        content.addView(detRow("Baneos", cMuted, ui.bans))
+        if (ui.unknownMap != null && ui.mapOptions.isNotEmpty()) {
+            content.addView(smallBtn("¿Qué mapa es «${ui.unknownMap}»? Toca para decírmelo", cAccent) { showMapPicker(ui.unknownMap, ui.mapOptions) }
+                .apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)) })
+            content.addView(gap(4))
+        }
+        content.addView(detRow("Baneos tuyos (${ui.bansOurs.size}/3)", cMuted, ui.bansOurs))
+        content.addView(detRow("Baneos rivales (${ui.bansTheirs.size}/3)", cMuted, ui.bansTheirs))
         content.addView(detRow("Rivales", cBad, ui.enemies))
         content.addView(detRow("Tu equipo", cBlue, ui.allies))
         if ((ui.bans + ui.enemies + ui.allies).isNotEmpty())
@@ -203,6 +214,19 @@ class Overlay(private val ctx: Context, private val cb: Callbacks, private val m
             }
             content.addView(text("% = victorias reales en ese enfrentamiento", 10f, cMuted))
         }
+    }
+
+    private fun showMapPicker(raw: String, options: List<Pair<String, String>>) {
+        picking = true
+        content.removeAllViews()
+        content.addView(text("¿Qué mapa es «$raw»?", 15f, cAccent, true))
+        content.addView(text("Solo hace falta una vez: después lo reconocerá siempre.", 11f, cMuted))
+        content.addView(gap(6))
+        options.forEach { (label, en) ->
+            content.addView(text(label, 15f).apply { setPadding(0, dp(9), 0, dp(9)); setOnClickListener { cb.onMapChosen(raw, en); picking = false; rebuild() } })
+        }
+        content.addView(gap(6))
+        content.addView(row(smallBtn("Cancelar") { picking = false; rebuild() }))
     }
 
     private fun setFocusable(f: Boolean) {

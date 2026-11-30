@@ -137,8 +137,8 @@
   {"mode": "zone", "name": "Anillo de fuego", "en": "Ring of Fire", "open": 1, "bush": 0},
   {"mode": "zone", "name": "Negocio abierto", "en": "Open Business", "open": 1, "bush": 0},
   {"mode": "zone", "name": "Estrategias paralelas", "en": "Parallel Plays", "open": 1, "bush": 0},
-  {"mode": "ko", "name": "La roca de Belle", "en": "Belle's Rock", "open": 1, "bush": 1},
-  {"mode": "ko", "name": "Al descubierto", "en": "Out in the Open", "open": 0, "bush": 0},
+  {"mode": "ko", "name": "Roca de Belle", "en": "Belle's Rock", "open": 1, "bush": 1},
+  {"mode": "ko", "name": "A la intemperie", "en": "Out in the Open", "open": 0, "bush": 0},
   {"mode": "ko", "name": "Fénix llameante", "en": "Flaring Phoenix", "open": 1, "bush": 1},
   {"mode": "ko", "name": "Barranco del brazo de oro", "en": "Goldarm Gulch", "open": 1, "bush": 0},
   {"mode": "ko", "name": "Nuevos horizontes", "en": "New Horizons", "open": 0, "bush": 1}
